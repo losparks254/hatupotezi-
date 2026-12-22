@@ -1,0 +1,5 @@
+HATUPOTEZI ANALYTICS
+
+Easiest: double-click Hatupotezi-3-Standalone.html (works on its own).
+Installable app: open index.html from a web host (or localhost) so the phone can install it.
+Your records stay in your browser, so download a backup from Settings often.
