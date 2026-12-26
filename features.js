@@ -356,5 +356,15 @@ const HINT_LABEL=[
 [/amount received|^amount/i,'e.g. 1500'],[/m-pesa code or reference/i,'e.g. SGR7K2X1YZ'],[/observation|price/i,'e.g. 120'],[/customer name/i,'e.g. John Doe'],[/vat rate/i,'e.g. 16']];
 function hintInputs(root){(root||document).querySelectorAll('input,textarea').forEach(el=>{if(el.dataset.ex||el.placeholder||['date','time','file','checkbox','radio','hidden','datetime-local','month'].includes(el.type))return;let lb=(el.closest('.field')?.querySelector('label')?.textContent||el.getAttribute('aria-label')||'').trim(),h=HINT_LABEL.find(r=>r[0].test(lb));if(h&&/^category/i.test(lb)&&/stock|item|product/i.test(el.closest('.modal')?.querySelector('h2')?.textContent||''))h=[0,'e.g. Foodstuff, Drinks, Hardware'];if(h){el.placeholder=h[1];el.dataset.ex='1'}else if(el.type==='number'){el.placeholder='e.g. 100';el.dataset.ex='1'}})}
 new MutationObserver(m=>{if(m.some(x=>x.addedNodes.length))hintInputs()}).observe(document.body,{childList:true,subtree:true});
-if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
+let deferredInstallPrompt=null;
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();deferredInstallPrompt=event;if(page==='help')render()});
+window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;if(page==='help')render();toast('Hatupotezi is installed and ready to open from your device.')});
+async function installHatupotezi(){
+ if(!deferredInstallPrompt)return toast('Use your browser menu to install Hatupotezi or add it to your Home Screen.');
+ let promptEvent=deferredInstallPrompt;deferredInstallPrompt=null;
+ try{await promptEvent.prompt();let result=await promptEvent.userChoice;if(result.outcome==='accepted')toast('Hatupotezi is installing.')}
+ catch(error){console.error('Could not open the Hatupotezi install prompt.',error);toast('Could not start installation. Use your browser menu to install the app.')}
+ if(page==='help')render()
+}
+if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('./sw.js').catch(error=>{console.error('Could not register Hatupotezi offline support.',error);toast('Offline app setup could not start. Check your connection, then reload Hatupotezi.')});
 render();

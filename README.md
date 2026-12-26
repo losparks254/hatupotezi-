@@ -5,6 +5,19 @@ the browser. The hosted `index.html` app can also sync the complete workspace
 with Supabase, including invoices, transactions, settings, and saved profile and
 staff photos. The standalone HTML file remains local-only.
 
+## Install Hatupotezi as an app
+
+The hosted `index.html` app is a Progressive Web App (PWA). Deploy it over
+HTTPS, open it in a supported browser, then choose **Install app** or **Add to
+Home Screen** from the browser menu. On iPhone or iPad, open the site in Safari,
+tap **Share**, then **Add to Home Screen**. The standalone HTML file opened from
+disk is not installable as a PWA.
+
+After the first successful load, the app screen can open offline. Signing in
+and cloud sync still require internet access; offline edits remain on that
+device until synced. Offline access is not a backup, so keep regular backups or
+use configured cloud sync.
+
 ## Enable Supabase cloud storage
 
 1. Create a Supabase project and enable **Email** sign-in under
@@ -47,6 +60,21 @@ previous account's workspace saved separately; choose **Use another account
 saved on this device** on the sign-in screen to return to it. These saved
 workspaces remain only in this browser and are not a substitute for an
 off-device backup.
+
+## Run automated checks
+
+With Node.js 18 or newer, run `node --test` from the repository root. The tests
+cover invoice totals, local workspace retention, and offline app-shell behavior
+without requiring a package install.
+
+## Small-business pilot
+
+Before using real business records, ask 3–5 owners to try these tasks in a test
+workspace without coaching: record a sale and expense, create an invoice and
+record a partial payment, then sign out and switch accounts. Note where they
+hesitate or expect something different. Ask whether the VAT and invitation
+notices make the app's current limitations clear. Do not collect their real
+customer or financial data during the test.
 
 ## Production security checklist
 

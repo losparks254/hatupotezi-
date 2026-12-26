@@ -614,6 +614,7 @@
   window.submitSupabasePasswordReset = submitPasswordRecovery;
   window.hatupoteziCloud = {
     isConfigured: () => configured,
+    isSignedIn: () => Boolean(cloudUser),
     syncNow: async () => {
       if (!cloudUser) return toast('Sign in to sync your workspace.');
       queueCloudSave();
