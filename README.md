@@ -5,6 +5,12 @@ the browser. The hosted `index.html` app can also sync the complete workspace
 with Supabase, including invoices, transactions, settings, and saved profile and
 staff photos. The standalone HTML file remains local-only.
 
+The standalone HTML build includes the same manual M-Pesa matching, daily
+cash/M-Pesa close, and expiry-batch tracking workflows as the hosted app.
+These records stay in that browser's local workspace; the standalone file does
+not sync them to Supabase. Existing stock with no delivery date stays
+untracked until new deliveries are recorded.
+
 ## Install Hatupotezi as an app
 
 The hosted `index.html` app is a Progressive Web App (PWA). Deploy it over
@@ -64,17 +70,20 @@ off-device backup.
 ## Run automated checks
 
 With Node.js 18 or newer, run `node --test` from the repository root. The tests
-cover invoice totals, local workspace retention, and offline app-shell behavior
-without requiring a package install.
+cover invoice totals, local workspace retention, offline app-shell behavior,
+M-Pesa matching suggestions, daily-close calculations, and expiry-aware stock
+batches in both app builds without requiring a package install.
 
 ## Small-business pilot
 
 Before using real business records, ask 3–5 owners to try these tasks in a test
 workspace without coaching: record a sale and expense, create an invoice and
-record a partial payment, then sign out and switch accounts. Note where they
-hesitate or expect something different. Ask whether the VAT and invitation
-notices make the app's current limitations clear. Do not collect their real
-customer or financial data during the test.
+record a partial payment, review an M-Pesa statement against existing records,
+receive two stock batches with different expiry dates, close a test day, then
+sign out and switch accounts. Note where they hesitate or expect something
+different. Ask whether the VAT and invitation notices make the app's current
+limitations clear. Do not collect their real customer or financial data during
+the test.
 
 ## Production security checklist
 

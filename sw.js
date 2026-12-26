@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hatupotezi-v3-9';
+const CACHE_NAME = 'hatupotezi-v3-11';
 const APP_ASSETS = [
   './',
   'index.html',

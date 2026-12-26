@@ -1479,4 +1479,209 @@ db.invoices=db.invoices||[];migrateStaff();syncInvReminders();invSnapshot();
 render();
 showSplash(9000);
 if(isReady()&&hasSession())refreshFX(true);
+</script><script>/* Hatupotezi standalone feature parity */
+db.stockBatches=Array.isArray(db.stockBatches)?db.stockBatches:[];
+db.cashCloses=Array.isArray(db.cashCloses)?db.cashCloses:[];
+
+function adjustStockBatches(existing,item,before,after,expiresAt,receivedAt,source,makeId,restoreAllocations=[]){
+let batches=(Array.isArray(existing)?existing:[]).map(x=>({...x,qty:Math.max(0,+x.qty||0)})),rows=()=>batches.filter(x=>x.itemId===item.id&&x.qty>0),consumed=[];
+const add=(qty,expiry,origin,batchId)=>{if(qty>0)batches.push({id:batchId||makeId(),businessId:item.businessId,locationId:item.locationId,itemId:item.id,name:item.name,qty,expiresAt:expiry||'',receivedAt,source:origin})};
+const consume=quantity=>{let remaining=quantity,ordered=rows().sort((a,b)=>(a.expiresAt||'9999-12-31').localeCompare(b.expiresAt||'9999-12-31')||(a.receivedAt||'').localeCompare(b.receivedAt||''));for(let batch of ordered){let used=Math.min(batch.qty,remaining);if(used>0)consumed.push({...batch,qty:used});batch.qty-=used;remaining-=used;if(remaining<=0)break}};
+let targetBefore=Math.max(0,+before||0),targetAfter=Math.max(0,+after||0),current=rows().reduce((total,x)=>total+x.qty,0);
+if(current<targetBefore)add(targetBefore-current,'','untracked-opening-stock');else if(current>targetBefore)consume(current-targetBefore);
+if(targetAfter<targetBefore)consume(targetBefore-targetAfter);else if(targetAfter>targetBefore){
+ let remaining=targetAfter-targetBefore;
+ for(let allocation of restoreAllocations){let restored=Math.min(Math.max(0,+allocation.qty||0),remaining);if(!restored)continue;let batch=batches.find(x=>x.id===allocation.id&&x.itemId===item.id);if(batch)batch.qty+=restored;else add(restored,allocation.expiresAt,allocation.source,allocation.id);remaining-=restored;if(remaining<=0)break}
+ if(remaining>0)add(remaining,expiresAt,source||'adjustment')
+}
+return{batches,consumed}
+}
+function recordStockChange(it,before,type,note,expiresAt='',owner=null,track=true,batchesAlreadyAdjusted=false,restoreAllocations=[]){
+let change=it.qty-before;if(!change)return;
+let result;if(!batchesAlreadyAdjusted){result=adjustStockBatches(db.stockBatches,it,before,it.qty,expiresAt,today(),type,uid,restoreAllocations);db.stockBatches=result.batches}
+if(change<0&&owner&&result)owner.stockBatchAllocations=[...(owner.stockBatchAllocations||[]).filter(x=>x.itemId!==it.id),...result.consumed];
+if(track)logMove(it,type,change,note);
+let reorder=+it.reorder||0;if(track&&change<0&&before>reorder&&it.qty<=reorder&&db.settings.stockAlerts!==false)alertInApp('Low stock: '+it.name,'Only '+it.qty+' left. Time to reorder.','warning');
+return result?.consumed||[]
+}
+function stockExpiryRows(){
+let ids=new Set(inventory().map(x=>x.id));
+return (Array.isArray(db.stockBatches)?db.stockBatches:[]).filter(x=>ids.has(x.itemId)&&x.qty>0&&x.expiresAt).map(batch=>({...batch,item:db.items.find(x=>x.id===batch.itemId),days:dayDiff(batch.expiresAt,today())})).filter(x=>x.item&&x.days<=30).sort((a,b)=>a.days-b.days)
+}
+function expiryLabel(days){return days<0?'Expired '+Math.abs(days)+' days ago':days===0?'Expires today':'Expires in '+days+' days'}
+function applyStock(inv,sign,track=true){
+if(inv.type!=='invoice')return;
+let quantities=new Map();(inv.lines||[]).forEach(line=>{if(line.itemId)quantities.set(line.itemId,(quantities.get(line.itemId)||0)+(+line.qty||0))});
+for(let [itemId,quantity] of quantities){
+let it=db.items.find(x=>x.id===itemId);if(!it)continue;
+let before=+it.qty||0,allocations=(inv.stockBatchAllocations||[]).filter(x=>x.itemId===itemId),restoreQty=allocations.reduce((total,x)=>total+(+x.qty||0),0),tracked=(inv.stockBatchTrackedItemIds||[]).includes(itemId),adjustment=sign<0&&tracked?restoreQty:quantity;
+if(sign>0&&!tracked)inv.stockBatchTrackedItemIds=[...(inv.stockBatchTrackedItemIds||[]),itemId];
+it.qty=Math.max(0,before-sign*adjustment);
+recordStockChange(it,before,sign>0?'sale':'return',sign>0?'Invoice '+inv.no:'Invoice '+inv.no+' stock returned','',inv,track,false,sign<0?allocations:[])
+}
+if(sign<0&&!track){inv.stockBatchAllocations=[];inv.stockBatchTrackedItemIds=[]}
+}
+saveInvoice=function(e,id,type){
+e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),lines=readLines().filter(l=>l.desc&&l.qty>0);if(!lines.length||lines.some(l=>!(l.price>=0)))return toast('Add at least one line with a quantity.');if(!(invCalc({lines}).total>0))return toast('The total must be more than zero.');
+if(type==='invoice'&&!(e.submitter?.name==='draft')){let short=lines.filter(l=>{let it=l.itemId&&db.items.find(x=>x.id===l.itemId);return it&&it.qty<l.qty}).map(l=>l.desc);if(short.length)toast('Heads up: not enough stock recorded for '+short.join(', ')+'.')}
+let draft=e.submitter?.name==='draft',ls=locations(),locId=f.locationId||(scope!=='all'?scope:ls[0].id),inv=id?db.invoices.find(x=>x.id===id):null,stockBefore=new Map(),captureStock=rows=>rows.forEach(line=>{let item=line.itemId&&db.items.find(x=>x.id===line.itemId);if(item&&!stockBefore.has(item.id))stockBefore.set(item.id,+item.qty||0)});
+if(inv?.stockApplied)captureStock(inv.lines||[]);
+captureStock(lines);
+if(inv){if(inv.stockApplied){applyStock(inv,-1,false);inv.stockBatchAllocations=[];inv.stockBatchTrackedItemIds=[]}Object.assign(inv,{customerName:f.customerName.trim(),customerPhone:f.customerPhone,customerPin:(f.customerPin||'').toUpperCase(),date:f.date,due:f.due,locationId:locId,lines,notes:f.notes})}
+else{inv={id:uid(),businessId:db.activeBusiness,locationId:locId,no:nextNo(type),type,customerName:f.customerName.trim(),customerPhone:f.customerPhone,customerPin:(f.customerPin||'').toUpperCase(),date:f.date,due:f.due,lines,notes:f.notes,status:draft?'draft':'sent',payments:[],createdAt:new Date().toISOString()};db.invoices.push(inv)}
+if(inv.type==='invoice'&&inv.status!=='draft'){applyStock(inv,1,false);inv.stockApplied=true}else inv.stockApplied=false;
+stockBefore.forEach((before,itemId)=>{let item=db.items.find(x=>x.id===itemId);if(item&&item.qty!==before)recordStockChange(item,before,item.qty<before?'sale':'return','Invoice '+inv.no+' updated','',null,true,true)});
+if(!db.customers.some(c=>c.businessId===db.activeBusiness&&c.name.toLowerCase()===inv.customerName.toLowerCase()))db.customers.push({id:uid(),businessId:db.activeBusiness,locationId:locId,name:inv.customerName,phone:inv.customerPhone,type:'Individual',balance:0});
+save();log(id?'Updated invoice':'Created invoice','invoice',inv.no);closeModal();render();toast(inv.no+' saved.');viewInvoice(inv.id);Promise.resolve().then(()=>afterInvChange('saveInvoice',[e,id,type]))
+};
+function saveItem(e,id){
+e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),prior=id?db.items.find(item=>item.id===id):null,before=+prior?.qty||0,x={id:id||uid(),businessId:db.activeBusiness,locationId:scope,...f,qty:+f.qty,cost:+f.cost,price:+f.price||0,reorder:+f.reorder||0,updatedAt:new Date().toISOString()};
+if(id)db.items[db.items.findIndex(item=>item.id===id)]=x;else db.items.push(x);
+if(x.qty!==before)recordStockChange(x,before,'adjustment','Manual stock count');
+save();log(id?'Updated item':'Created item','inventory',x.name);closeModal();render();toast('Inventory saved.');
+if(!prior&&x.qty<=x.reorder&&db.settings.stockAlerts!==false)alertInApp('Low stock: '+x.name,'The recorded quantity has reached or fallen below the reorder level.','warning')
+}
+function inventoryPage(){
+let rows=inventory(),proc=inScope(db.procurements.filter(x=>x.businessId===db.activeBusiness)),mv=db.stockLog.filter(x=>x.businessId===db.activeBusiness).slice(-8).reverse(),expiry=stockExpiryRows();
+return `${head('STOCK','Stock & buying','What you have, what you sold, and what you ordered. Numbers update by themselves.',`<button class="secondary" onclick="openModal('procurement')">Order from supplier</button><button class="primary" onclick="restock()">${ic('plus')} Add stock</button>`)}${scopeBar()}
+<div class="notice">💡 <b>How it works:</b> “Add stock” increases the count. “Sell” (or recording a sale of a product) reduces it by itself, and the earliest-expiring batch is used first. Expired stock is flagged but never written off automatically.</div>
+<div class="metrics">${metric('Products',rows.length,'Different items',ic('box'),'stock')}${metric('Items in stock',rows.reduce((s,x)=>s+x.qty,0),'Total units on your shelf',ic('grid'),'in')}${metric('Stock value',cash(rows.reduce((s,x)=>s+x.qty*x.cost,0)),'What you paid for it',ic('wallet'),'net')}${metric('Running low',rows.filter(x=>x.qty<=x.reorder).length,'Time to reorder',ic('alert'),'out')}${metric('Expired / expiring',expiry.length,'Within the next 30 days',ic('clock'),'out')}</div>
+<div class="panel" style="margin-bottom:18px"><div class="panelhead"><div><h3>Your products</h3><p>Tap Sell or Add stock on any line</p></div><input type="search" class="searchpill" style="min-width:min(260px,100%);padding:0 18px;cursor:text" placeholder="Find a product" aria-label="Find a product" oninput="filterInventory(this.value)"></div><div id="itemtable">${itemTable(rows)}</div></div>
+<section class="panel" style="margin-bottom:18px"><div class="panelhead"><div><h3>Expiry watch</h3><p>Remaining batches that are expired or expire within 30 days</p></div></div>${expiry.length?`<div class="tablewrap"><table><thead><tr><th>Product</th><th class="num">Batch quantity</th><th>Expiry date</th><th>Status</th></tr></thead><tbody>${expiry.map(x=>`<tr><td><strong>${esc(x.item.name)}</strong><small>${esc(x.item.unit||'units')} · ${esc(locName(x.locationId))}</small></td><td class="num">${x.qty}</td><td>${fmtDate(x.expiresAt)}</td><td><span class="pill ${x.days<0?'bad':'warn'}">${expiryLabel(x.days)}</span></td></tr>`).join('')}</tbody></table></div>`:'<p class="helper-text">No tracked batches are expired or due within 30 days. Add an expiry date when receiving stock to track it here.</p>'}<p class="helper-text">This is a reminder, not an automatic write-off. Check the packaging and decide what to do with expired goods.</p></section>
+<div class="grid two top"><section class="panel"><div class="panelhead"><div><h3>Recent stock changes</h3><p>Every time stock goes up or down</p></div></div>${mv.length?mv.map(m=>`<div class="txrow"><div class="txico ${m.qty>0?'in':'out'}">${ic(m.qty>0?'up':'down')}</div><div class="txmain"><strong>${esc(m.name)}</strong><small>${esc(m.note||m.type)} · ${new Date(m.at).toLocaleDateString(LOC(),{day:'numeric',month:'short'})}</small></div><div class="txamt ${m.qty>0?'in':'out'}">${m.qty>0?'+':''}${m.qty} → ${m.after}</div></div>`).join(''):'<p class="helper-text">Nothing yet. Add stock or make a sale and it will show here.</p>'}</section>
+<section class="panel"><div class="panelhead"><div><h3>Orders from suppliers</h3><p>Things you ordered that may not have arrived</p></div></div>${proc.length?`<div class="tablewrap"><table><thead><tr><th>Item</th><th>Arrives</th><th>Status</th><th></th></tr></thead><tbody>${proc.map(x=>`<tr><td><strong>${esc(x.name)}</strong><small>${esc(x.supplier||'')}</small></td><td>${esc(x.arrival||'—')}</td><td><span class="pill">${esc(x.status)}</span></td><td style="white-space:nowrap"><button class="rowbtn" onclick="openModal('editProc',{id:'${x.id}'})">Edit</button> <button class="rowbtn d" onclick="deleteProcurement('${x.id}')">Delete</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="helper-text">No orders. Use “Order from supplier” to track something that is on its way.</p>'}</section></div>`
+}
+function restock(id=''){
+let loc=stockLoc();if(!loc)return;let items=db.items.filter(x=>x.businessId===db.activeBusiness&&x.locationId===loc),it=items.find(x=>x.id===id);
+modal(it?'Add stock to '+it.name:'Add stock',`<form class="formgrid" onsubmit="saveRestock(event,'${loc}')"><div class="field full"><label>Which product?</label><select name="itemId" onchange="rsPick()"><option value="">➕ New product (not in my list yet)</option>${items.map(x=>`<option value="${x.id}" ${x.id===id?'selected':''}>${esc(x.name)} (now ${x.qty})</option>`).join('')}</select></div>
+<div class="field full" id="rsnew"><label>Name of the new product</label><input name="name" placeholder="e.g. Cooking oil 5L"></div>
+<div class="field full"><label>How many are you adding?</label><div class="money"><span>＋</span><input name="qty" type="number" min="1" step="1" required placeholder="e.g. 24" oninput="rsPrev()" style="padding-left:50px!important"></div><small id="rsprev"></small></div>
+<div class="field"><label>Cost of each one (${esc(db.settings.currency)})</label><input name="cost" type="number" min="0" step="any" value="${it?.cost||''}" placeholder="e.g. 850" oninput="rsPrev()"></div>
+<div class="field" id="rsprice"><label>Selling price of each (${esc(db.settings.currency)})</label><input name="price" type="number" min="0" step="any" value="${it?.price||''}" placeholder="e.g. 1000"></div>
+<div class="field"><label>Reorder reminder level</label><input name="reorder" type="number" min="0" step="1" value="${it?.reorder??0}"><small>Remind me when stock reaches this amount. 0 means out of stock.</small></div>
+<div class="field"><label>Expiry date for this delivery (optional)</label><input name="expiresAt" type="date"><small>Each delivery is tracked as a separate batch.</small></div>
+<div class="field"><label>Paid by</label><select name="paymentMethod">${['M-Pesa','Cash','Bank transfer','Other'].map(p=>`<option>${p}</option>`).join('')}</select></div>
+<div class="field"><label>Supplier (optional)</label><input name="supplier" placeholder="e.g. ABC Wholesalers Ltd"></div>
+<label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" name="spend" checked style="width:22px;min-height:22px"> Also record the money spent in my expenses</label>
+<div class="formend"><button type="button" class="secondary" onclick="closeModal()">Cancel</button><button class="primary">Add to stock</button></div></form>`);rsPick()
+}
+function saveRestock(e,loc){
+e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),n=Math.floor(+f.qty),cost=+f.cost||0,reorder=Math.max(0,Math.floor(+f.reorder||0));if(!(n>=1))return toast('Enter how many you are adding.');let it=db.items.find(x=>x.id===f.itemId),before=it?it.qty:0;
+if(it){if(cost>0)it.cost=r2(((it.qty*it.cost)+n*cost)/(it.qty+n));if(+f.price>0)it.price=+f.price;it.reorder=reorder;it.qty+=n;it.updatedAt=new Date().toISOString()}else{if(!(f.name||'').trim())return toast('Enter the product name.');it={id:uid(),businessId:db.activeBusiness,locationId:loc,name:f.name.trim(),category:'Stock',sku:'',qty:n,unit:'units',reorder,cost,price:+f.price||0,updatedAt:new Date().toISOString()};db.items.push(it)}
+recordStockChange(it,before,'restock','Stock added'+(f.supplier?' from '+f.supplier:''),f.expiresAt);
+if(f.spend&&cost>0)db.transactions.push({id:uid(),businessId:db.activeBusiness,locationId:loc,kind:'purchase',amount:r2(n*cost),date:today(),description:`Stock: ${it.name} × ${n}`,category:'Stock for resale',paymentMethod:f.paymentMethod,itemId:it.id,source:'restock',createdAt:new Date().toISOString()});
+save();log('Added stock','inventory',it.name+' +'+n);closeModal();render();toast(`${it.name}: ${before} → ${it.qty} in stock.`)
+}
+function saveQuickSell(e,id){
+e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),it=db.items.find(x=>x.id===id),n=Math.floor(+f.qty),p=+f.price;if(!it)return toast('Product not found.');if(!(n>=1))return toast('Enter how many you sold.');if(n>it.qty)return toast('You only have '+it.qty+' in stock.');if(!(p>0))return toast('Enter the selling price.');let before=it.qty;if(!it.price)it.price=p;it.qty-=n;
+let tx={id:uid(),businessId:it.businessId,locationId:it.locationId,kind:'sale',amount:r2(n*p),date:today(),description:`Sold ${n} × ${it.name}`,category:'Sales',paymentMethod:f.paymentMethod,itemId:it.id,qtySold:n,stockBatchTracked:true,createdAt:new Date().toISOString()};db.transactions.push(tx);recordStockChange(it,before,'sale','Sold','',tx);save();log('Sold from stock','inventory',it.name+' −'+n);closeModal();render();toast(`Sold ${n} × ${it.name}. Stock: ${before} → ${it.qty}.`)
+}
+function saveTransaction(e){
+let f=e.target,iid=f.querySelector('[name=soldItem]')?.value,n=Math.floor(+f.querySelector('[name=soldQty]')?.value)||0,kind=f.querySelector('[name=kind]:checked')?.value||f.querySelector('[name=kind]')?.value,count=db.transactions.length;
+_saveTx(e);
+if(db.transactions.length<=count||!iid||n<=0||kind!=='sale')return;
+let tx=db.transactions[db.transactions.length-1],it=db.items.find(x=>x.id===iid);if(!it)return;
+let before=+it.qty||0;it.qty=Math.max(0,before-n);Object.assign(tx,{itemId:it.id,qtySold:n,stockBatchTracked:true});delete tx.soldItem;delete tx.soldQty;recordStockChange(it,before,'sale','Sold','',tx);save();render();toast(`${it.name}: ${before} → ${it.qty} in stock.`);if(n>before)toast('Note: you recorded more sold than the stock you had.')
+}
+function voidTx(id){
+let x=db.transactions.find(t=>t.id===id);if(!x)return;let it=x.itemId&&x.qtySold&&db.items.find(i=>i.id===x.itemId);x.voided=true;x.voidedAt=new Date().toISOString();
+if(it&&x.kind==='sale'){let before=it.qty,allocations=x.stockBatchAllocations||[],restoreQty=x.stockBatchTracked?allocations.reduce((total,batch)=>total+(+batch.qty||0),0):x.qtySold;it.qty+=restoreQty;recordStockChange(it,before,'return','Sale deleted, stock put back','',x,true,false,allocations)}
+save();log('Deleted record','transaction',x.description);render();toastUndo('Record deleted.',()=>{x.voided=false;delete x.voidedAt;if(it&&x.kind==='sale'){let before=it.qty,revertQty=x.stockBatchTracked?(x.stockBatchAllocations||[]).reduce((total,batch)=>total+(+batch.qty||0),0):x.qtySold;it.qty=Math.max(0,it.qty-revertQty);recordStockChange(it,before,'sale','Sale deletion undone','',x)}save();render()})
+}
+
+function findMpesaMatch(row,transactions,usedIds=new Set()){
+if(row.dir==='skip')return null;
+let kind=row.dir==='in'?'sale':null,matches=transactions.filter(x=>x.businessId===row.businessId&&!x.voided&&x.source!=='mpesa-import'&&!x.mpesaCode&&x.locationId===row.locationId&&x.date===row.date&&String(x.paymentMethod||'').toLowerCase()==='m-pesa'&&(kind?x.kind===kind:x.kind!=='sale')&&Math.abs((+x.amount||0)-(+row.amount||0))<0.01&&!usedIds.has(x.id));
+return matches.length===1?matches[0]:null
+}
+function suggestMpesaMatches(rows,transactions,businessId,locationId){
+if(!locationId)return rows.map(()=>null);
+let used=new Set(transactions.filter(x=>x.mpesaCode).map(x=>x.id));
+return rows.map(row=>{let match=findMpesaMatch({...row,businessId,locationId},transactions,used);if(match)used.add(match.id);return match})
+}
+function cashCloseMovement(transactions,businessId,locationId,date,method){
+return transactions.filter(x=>x.businessId===businessId&&x.locationId===locationId&&!x.voided&&x.date===date&&String(x.paymentMethod||'').toLowerCase()===method.toLowerCase()).reduce((total,x)=>total+(x.kind==='sale'?1:-1)*(+x.amount||0),0)
+}
+function importedMpesaCodes(){
+let codes=new Set();db.transactions.filter(x=>x.businessId===db.activeBusiness&&!x.voided).forEach(x=>{if(x.ref)codes.add(x.ref);if(x.mpesaCode)codes.add(x.mpesaCode)});return codes
+}
+function prepareMpesaImport(selections,transactions,businessId,locationId,importedCodes){
+let codes=new Set(importedCodes),used=new Set(transactions.filter(x=>x.mpesaCode&&!x.voided).map(x=>x.id)),actions=[];
+for(let selection of selections){
+let{row,direction,action,category}=selection;if(direction==='skip'||action==='skip'||codes.has(row.code))continue;
+let match=action==='match'?findMpesaMatch({...row,dir:direction,businessId,locationId},transactions,used):null;
+if(action==='match'&&!match)return{actions:[],error:'A selected match is no longer unique. Choose Add new record or Skip, then try again.'};
+if(match)used.add(match.id);
+actions.push({row,direction,category,action,match});codes.add(row.code)
+}
+return{actions,error:''}
+}
+function closeDayExpected(date,locationId,openingCash,openingMpesa){
+return{cash:(+openingCash||0)+cashCloseMovement(db.transactions,db.activeBusiness,locationId,date,'cash'),mpesa:(+openingMpesa||0)+cashCloseMovement(db.transactions,db.activeBusiness,locationId,date,'m-pesa')}
+}
+function dailyClose(locationId='',date=today()){
+let ls=locations();if(!ls.length){toast('Add your shop first.');go('branches');return}
+locationId=locationId||(scope!=='all'?scope:ls.length===1?ls[0].id:'');
+let locationOptions=ls.length>1?`<div class="field full"><label>Shop</label><select name="locationId" required onchange="loadClosePreset()"><option value="" ${locationId?'':'selected'} disabled>Choose a shop</option>${ls.map(l=>`<option value="${l.id}" ${locationId===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}</select></div>`:`<input type="hidden" name="locationId" value="${ls[0].id}">`;
+modal('End-of-day close',`<form class="formgrid" onsubmit="saveDailyClose(event)">${locationOptions}<div class="field full"><label>Business date</label><input name="date" type="date" value="${date}" required onchange="loadClosePreset()"></div><div class="notice full">Enter the opening and closing balances you actually counted. Expected balances use recorded sales and expenses for this shop and date; transfers and unrecorded fees can cause a difference. Handover names are notes, not verified staff sign-ins.</div><div class="field"><label>Opening cash</label><input name="openingCash" type="number" min="0" step="0.01" required oninput="closeDayPreview()"></div><div class="field"><label>Cash counted at close</label><input name="countedCash" type="number" min="0" step="0.01" required oninput="closeDayPreview()"></div><div class="field"><label>Opening M-Pesa balance</label><input name="openingMpesa" type="number" min="0" step="0.01" required oninput="closeDayPreview()"></div><div class="field"><label>M-Pesa balance at close</label><input name="countedMpesa" type="number" min="0" step="0.01" required oninput="closeDayPreview()"></div><div class="field full"><label>Handed over to (optional)</label><select name="handoverStaffId" id="closehandover"><option value="">No handover recorded</option></select></div><div class="field full"><label>Handover note (optional)</label><textarea name="handoverNote" placeholder="e.g. Till float and shop keys passed to the evening shift"></textarea></div><div class="full" id="closepreview"></div><div class="formend"><button type="button" class="secondary" onclick="closeModal()">Cancel</button><button class="primary">Save daily close</button></div></form>`);loadClosePreset()
+}
+function loadClosePreset(){
+let f=$('#modalhost form');if(!f)return;
+let locId=f.locationId.value,date=f.date.value,closes=db.cashCloses||[],old=closes.find(x=>x.businessId===db.activeBusiness&&x.locationId===locId&&x.date===date),prior=closes.filter(x=>x.businessId===db.activeBusiness&&x.locationId===locId&&x.date<date).sort((a,b)=>b.date.localeCompare(a.date))[0];
+f.openingCash.value=old?.openingCash??prior?.countedCash??0;f.countedCash.value=old?.countedCash??'';f.openingMpesa.value=old?.openingMpesa??prior?.countedMpesa??0;f.countedMpesa.value=old?.countedMpesa??'';
+let handover=f.querySelector('[name=handoverStaffId]'),staff=db.staff.filter(x=>x.businessId===db.activeBusiness&&x.locationId===locId&&!x.archived&&(!x.status||x.status==='Active'));
+if(handover){let previousId=old?.handoverStaffId||'',previous=db.staff.find(x=>x.id===previousId);if(previousId&&!staff.some(x=>x.id===previousId)&&previous)staff.push(previous);handover.innerHTML='<option value="">No handover recorded</option>'+staff.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}${x.archived?' (inactive)':''}</option>`).join('');handover.value=previousId}
+f.handoverNote.value=old?.handoverNote||'';closeDayPreview()
+}
+function closeDayPreview(){
+let f=$('#modalhost form'),el=$('#closepreview');if(!f||!el||!f.locationId.value||!f.date.value){if(el)el.innerHTML='';return}
+let expected=closeDayExpected(f.date.value,f.locationId.value,f.openingCash.value,f.openingMpesa.value),cashDiff=f.countedCash.value===''?null:+f.countedCash.value-expected.cash,mpesaDiff=f.countedMpesa.value===''?null:+f.countedMpesa.value-expected.mpesa;
+el.innerHTML=`<section class="notice"><strong>Expected from recorded transactions</strong><br>Cash: ${cash(expected.cash)}${cashDiff===null?'':' · difference '+cash(cashDiff)}<br>M-Pesa: ${cash(expected.mpesa)}${mpesaDiff===null?'':' · difference '+cash(mpesaDiff)}</section>`
+}
+function saveDailyClose(e){
+e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),locId=f.locationId,date=f.date,openingCash=+f.openingCash,openingMpesa=+f.openingMpesa,countedCash=+f.countedCash,countedMpesa=+f.countedMpesa;
+if(!locations().some(l=>l.id===locId)||!date||![openingCash,openingMpesa,countedCash,countedMpesa].every(Number.isFinite)||[openingCash,openingMpesa,countedCash,countedMpesa].some(n=>n<0))return toast('Check the shop, date and balance amounts.');
+let expected=closeDayExpected(date,locId,openingCash,openingMpesa),handover=db.staff.find(x=>x.id===f.handoverStaffId),entry={businessId:db.activeBusiness,locationId:locId,date,openingCash,countedCash,expectedCash:expected.cash,cashVariance:countedCash-expected.cash,openingMpesa,countedMpesa,expectedMpesa:expected.mpesa,mpesaVariance:countedMpesa-expected.mpesa,closedAt:new Date().toISOString(),closedBy:db.account?.name||'',handoverStaffId:f.handoverStaffId||'',handoverTo:handover?.name||'',handoverNote:(f.handoverNote||'').trim()};
+let closes=db.cashCloses||(db.cashCloses=[]),index=closes.findIndex(x=>x.businessId===entry.businessId&&x.locationId===locId&&x.date===date),previous=index<0?null:closes[index];
+if(index<0)closes.push(entry);else closes[index]=entry;
+if(!save()){if(index<0)closes.pop();else closes[index]=previous;return}
+log('Saved daily close','cash-close',locName(locId)+' · '+date+(entry.handoverTo?' · handed to '+entry.handoverTo:''));closeModal();render();toast('Daily close saved.')
+}
+function dailyClosePanel(){
+let rows=(db.cashCloses||[]).filter(x=>x.businessId===db.activeBusiness&&(scope==='all'||x.locationId===scope)).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5);
+return `<section class="panel" style="margin-top:18px"><div class="panelhead"><div><h3>End-of-day cash close</h3><p>Compare counted balances with recorded cash and M-Pesa activity.</p></div><button class="primary" onclick="dailyClose()">${ic('check')} Close a day</button></div>${rows.length?`<div class="tablewrap"><table><thead><tr><th>Date</th><th>Shop / handover</th><th class="num">Cash difference</th><th class="num">M-Pesa difference</th><th></th></tr></thead><tbody>${rows.map(x=>`<tr><td>${fmtDate(x.date)}${closeDayNeedsReview(x)?'<small>Records changed since this close</small>':''}</td><td>${esc(locName(x.locationId))}${x.handoverTo?`<small>Handed to ${esc(x.handoverTo)}</small>`:''}</td><td class="num">${cash(x.cashVariance)}</td><td class="num">${cash(x.mpesaVariance)}</td><td><button class="rowbtn" onclick="dailyClose('${x.locationId}','${x.date}')">Review</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="helper-text">No daily closes yet. Start by counting one shop at the end of the day.</p>'}</section>`
+}
+function closeDayNeedsReview(entry){
+let expected=closeDayExpected(entry.date,entry.locationId,entry.openingCash,entry.openingMpesa);
+return Math.abs(expected.cash-(+entry.expectedCash||0))>=0.01||Math.abs(expected.mpesa-(+entry.expectedMpesa||0))>=0.01
+}
+function mpesaPage(){
+let ls=locations();
+return `${head('SAVE TIME','M-Pesa import','Paste your M-Pesa messages or upload your M-Pesa statement. We turn them into sales and expenses for you to check.','')}${scopeBar()}
+<div class="notice">This reads text you paste or upload. It does <b>not</b> connect to Safaricom, so nothing is sent anywhere. You review every line before it is saved.</div>
+<div class="grid two top"><section class="panel"><div class="panelhead"><div><h3>1. Paste your messages</h3><p>Open Messages, copy your M-Pesa SMS, and paste them here. Many at once is fine.</p></div></div><textarea id="mptext" class="drop" placeholder="SGR7K2X1YZ Confirmed. You have received Ksh1,500.00 from JOHN DOE 0712345678 on 15/7/25 at 2:14 PM. New M-PESA balance is Ksh8,200.00..."></textarea><div class="actions" style="margin-top:12px"><button class="primary" onclick="mpRead()">${ic('zap')} Read messages</button><label class="secondary filebtn">${ic('download')} Upload statement (CSV)<input type="file" accept=".csv,text/csv,text/plain" hidden onchange="mpFile(this)"></label></div></section>
+<section class="panel"><div class="panelhead"><div><h3>What we understand</h3><p>Safe, simple and reviewed by you</p></div></div><ul class="feature-list"><li>Money received becomes a <b>sale</b></li><li>Money sent, till and Paybill payments become <b>expenses</b></li><li>Exact same-day M-Pesa sales can be matched to existing records</li><li>A match links the statement code instead of adding a second sale</li><li>Withdrawals and deposits are left out by default</li><li>Codes already imported are skipped, so no doubles</li></ul></section></div>
+<div id="mpresult">${mpRows.length?mpPreview():''}</div>${dailyClosePanel()}`
+}
+EXTRA.mpesa=mpesaPage;
+function mpPreview(){
+let had=importedMpesaCodes(),ls=locations(),fees=mpRows.some(r=>r.fee>0),matchLocation=scope!=='all'?scope:ls.length===1?ls[0].id:'',matches=suggestMpesaMatches(mpRows,db.transactions,db.activeBusiness,matchLocation);
+return `<section class="panel"><div class="panelhead"><div><h3>2. Check and save</h3><p>${mpRows.length} found${mpIgnored?` · ${mpIgnored} other messages ignored`:''}. Review each action before saving.</p></div></div>${!matchLocation&&ls.length>1?'<div class="notice">Choose a shop in the selector above to see safe match suggestions.</div>':''}<div class="tablewrap"><table><thead><tr><th>Include</th><th>Date</th><th>Details</th><th>Type</th><th>Category</th><th>Action</th><th class="num">Amount</th></tr></thead><tbody>${mpRows.map((r,i)=>{let dup=had.has(r.code),match=matches[i],action=dup||r.dir==='skip'?'skip':match?'match':'add';return `<tr style="${dup?'opacity:.5':''}"><td><input type="checkbox" class="mpc" data-i="${i}" ${dup||r.dir==='skip'?'':'checked'} ${dup?'disabled':''} aria-label="Include"></td><td>${fmtDate(r.date)}</td><td><strong>${esc(r.who)}</strong><small>${esc(r.code)}${dup?' · already imported':''}${r.note?' · '+esc(r.note):''}${match?`<br>Possible match: ${esc(match.description||'recorded sale')} · ${cash(match.amount)}`:''}</small></td><td><select class="mpd" data-i="${i}" aria-label="Type"><option value="in" ${r.dir==='in'?'selected':''}>Money in</option><option value="out" ${r.dir==='out'?'selected':''}>Money out</option><option value="skip" ${r.dir==='skip'?'selected':''}>Leave out</option></select></td><td><input class="mpk" data-i="${i}" list="mpcats" value="${esc(r.cat||'')}" style="border:1.5px solid var(--line2);border-radius:12px;min-height:40px;padding:0 10px;width:160px;background:var(--surface)"></td><td><select class="mpa" data-i="${i}" aria-label="Import action"><option value="add" ${action==='add'?'selected':''}>Add new record</option>${match?`<option value="match" ${action==='match'?'selected':''}>Match existing</option>`:''}<option value="skip" ${action==='skip'?'selected':''}>Skip</option></select></td><td class="num ${r.dir==='in'?'in':'out'}">${cash(r.amount)}</td></tr>`}).join('')}</tbody></table></div><datalist id="mpcats">${['Sales','Stock purchase','Rent','Electricity','Water','Airtime & data','Transport','Salaries','M-Pesa & bank charges','Other expenses'].map(x=>`<option value="${x}">`).join('')}</datalist>
+<div class="formgrid" style="margin-top:16px">${ls.length>1?`<div class="field"><label>Save into which shop?</label><select id="mploc">${ls.map(l=>`<option value="${l.id}" ${scope===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}</select></div>`:''}${fees?`<label class="field" style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" id="mpfee" checked style="width:22px;min-height:22px"> Also save M-Pesa charges as expenses</label>`:''}</div><div class="formend"><button class="secondary" onclick="mpRows=[];render()">Clear</button><button class="primary" onclick="mpImport()">Save reviewed statement</button></div></section>`
+}
+function mpImport(){
+let ls=locations();if(!ls.length){toast('Add your shop first.');go('branches');return}
+let locationId=$('#mploc')?.value||(scope!=='all'?scope:ls[0].id),includeFees=$('#mpfee')?.checked,selections=[];
+document.querySelectorAll('.mpc').forEach(c=>{if(!c.checked||c.disabled)return;let i=+c.dataset.i,row=mpRows[i],direction=document.querySelector(`.mpd[data-i="${i}"]`).value,action=document.querySelector(`.mpa[data-i="${i}"]`).value,category=document.querySelector(`.mpk[data-i="${i}"]`).value.trim();selections.push({row,direction,action,category})});
+let plan=prepareMpesaImport(selections,db.transactions,db.activeBusiness,locationId,importedMpesaCodes()),actions=plan.actions;if(plan.error)return toast(plan.error);if(!actions.length){toast('Nothing new to save.');return}
+let created=[],changed=[],added=0,matched=0;
+actions.forEach(({row,direction,category,action,match})=>{
+if(action==='match'){changed.push({transaction:match,mpesaCode:match.mpesaCode,mpesaReconciledAt:match.mpesaReconciledAt});match.mpesaCode=row.code;match.mpesaReconciledAt=new Date().toISOString();matched++}
+else{let tx={id:uid(),businessId:db.activeBusiness,locationId,kind:direction==='in'?'sale':'expense',amount:row.amount,date:row.date,description:(direction==='in'?'M-Pesa from ':'M-Pesa to ')+row.who,category:category||(direction==='in'?'Sales':'Other expenses'),paymentMethod:'M-Pesa',ref:row.code,source:'mpesa-import',createdAt:new Date().toISOString()};db.transactions.push(tx);created.push(tx);added++}
+if(includeFees&&row.fee>0&&!importedMpesaCodes().has(row.code+'-fee')){let fee={id:uid(),businessId:db.activeBusiness,locationId,kind:'expense',amount:row.fee,date:row.date,description:'M-Pesa charge · '+row.code,category:'M-Pesa & bank charges',paymentMethod:'M-Pesa',ref:row.code+'-fee',source:'mpesa-import',createdAt:new Date().toISOString()};db.transactions.push(fee);created.push(fee)}
+});
+if(!save()){created.forEach(x=>db.transactions=db.transactions.filter(t=>t.id!==x.id));changed.forEach(x=>{delete x.transaction.mpesaCode;delete x.transaction.mpesaReconciledAt;if(x.mpesaCode!==undefined)x.transaction.mpesaCode=x.mpesaCode;if(x.mpesaReconciledAt!==undefined)x.transaction.mpesaReconciledAt=x.mpesaReconciledAt});return}
+log('M-Pesa statement review','transaction',added+' added · '+matched+' matched');mpRows=[];go('sales');toast(`${added} new records added; ${matched} matched to existing records.`)
+}
+render();
 </script></body></html>

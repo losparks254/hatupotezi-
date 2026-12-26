@@ -63,7 +63,7 @@ test('pre-caches the app shell and only removes older Hatupotezi caches', async 
   listeners.activate({ waitUntil: promise => { activatePromise = promise; } });
   await activatePromise;
 
-  assert.deepEqual([...cacheNames].sort(), ['another-app', 'hatupotezi-v3-9']);
+  assert.deepEqual([...cacheNames].sort(), ['another-app', 'hatupotezi-v3-11']);
 });
 
 test('offline navigation uses the app shell, but missing assets do not receive HTML', async () => {
