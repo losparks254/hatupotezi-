@@ -27,7 +27,7 @@
 
   async function requestPasswordReset() {
     const email = db.account?.email || $('#root input[name="email"]')?.value?.trim();
-    if (!email) return toast('Enter your email and create your Supabase account first.');
+    if (!email) return toast('Enter the email address for your Hatupotezi account first.');
     const { error } = await client.auth.resetPasswordForEmail(email, {
       redirectTo: window.location.origin + window.location.pathname
     });
@@ -36,13 +36,13 @@
   }
 
   function showPasswordRecovery() {
-    modal('Choose a new password', `<form class="formgrid" onsubmit="submitSupabasePasswordReset(event)"><div class="field full"><label>New password</label><input name="password" type="password" autocomplete="new-password" minlength="8" required></div><div class="field full"><label>Confirm new password</label><input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required></div><div class="formend"><button class="primary">Update password</button></div></form>`);
+    modal('Choose a new password', `<form class="formgrid" onsubmit="submitSupabasePasswordReset(event)"><div class="field full"><label>New password</label><input name="password" id="new-password" type="password" autocomplete="new-password" minlength="12" required><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#new-password').type=this.checked?'text':'password'"> Show password</label></div><div class="field full"><label>Confirm new password</label><input name="confirmPassword" id="confirm-new-password" type="password" autocomplete="new-password" minlength="12" required><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#confirm-new-password').type=this.checked?'text':'password'"> Show password</label></div><div class="formend"><button class="primary">Update password</button></div></form>`);
   }
 
   async function submitPasswordRecovery(e) {
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(e.target));
-    if (String(fields.password || '').length < 8) return toast('Password must be at least 8 characters.');
+    if (String(fields.password || '').length < 12) return toast('Password must be at least 12 characters.');
     if (fields.password !== fields.confirmPassword) return toast('The passwords do not match.');
     const { error } = await client.auth.updateUser({ password: fields.password });
     if (error) return toast('Could not update your password: ' + displayError(error));
@@ -56,7 +56,8 @@
       const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
       return pending?.userId === user.id ? pending : null;
     } catch (error) {
-      toast('Could not read pending cloud changes: ' + displayError(error));
+      console.error('Could not read saved sync status.', error);
+      toast('Could not read your saved sync status. Reload and try again.');
       return null;
     }
   }
@@ -72,7 +73,8 @@
         expectedUpdatedAt: pendingBaseVersion
       }));
     } catch (error) {
-      toast('Could not mark pending cloud changes on this device: ' + displayError(error));
+      console.error('Could not save pending sync status.', error);
+      toast('Could not save your sync status on this device.');
     }
   }
 
@@ -85,7 +87,8 @@
       const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
       if (pending?.userId === user.id) localStorage.removeItem(PENDING_KEY);
     } catch (error) {
-      toast('Cloud data synced, but the local pending marker could not be cleared: ' + displayError(error));
+      console.error('Cloud data synced, but the local sync status could not be cleared.', error);
+      toast('Your workspace synced, but its saved sync status could not be cleared.');
     }
   }
 
@@ -128,7 +131,7 @@
       .maybeSingle();
     if (error) throw error;
     if (data && (!data.data || typeof data.data !== 'object' || Array.isArray(data.data))) {
-      throw new Error('The saved Supabase workspace has an invalid format.');
+      throw new Error('The saved workspace has an invalid format.');
     }
     return data ? { data: data.data, updatedAt: data.updated_at } : null;
   }
@@ -167,7 +170,7 @@
       queuedData = safeWorkspace();
       if ((remote?.updatedAt || null) !== pendingBaseVersion) {
         syncConflict = true;
-        syncError = 'This workspace changed on another device. Load the latest cloud copy or explicitly replace it with this device.';
+        syncError = 'This workspace changed on another device. Load the latest online copy or explicitly replace it with this device.';
       }
     } else if (remote) {
       db = Object.assign(emptyDB(), remote.data);
@@ -235,8 +238,9 @@
           queuedData = queuedData || data;
           syncConflict = String(error?.message || '').includes('workspace_conflict');
           syncError = syncConflict
-            ? 'This workspace changed on another device. Load the latest cloud copy or explicitly replace it with this device.'
-            : displayError(error);
+            ? 'This workspace changed on another device. Load the latest online copy or explicitly replace it with this device.'
+            : 'Your latest changes could not sync. Check your connection and try again.';
+          if (!syncConflict) console.error('Hatupotezi workspace sync failed.', error);
           toast(syncConflict
             ? syncError
             : 'Cloud save failed. Your latest changes remain on this device: ' + syncError);
@@ -278,14 +282,17 @@
     const email = String(fields.email || '').trim().toLowerCase();
     const password = String(fields.password || '');
     if (name.length < 2) return toast('Please enter your full name.');
-    if (password.length < 8) return toast('Password must be at least 8 characters.');
+    if (password.length < 12) return toast('Password must be at least 12 characters.');
 
     const { data, error } = await client.auth.signUp({
       email,
       password,
       options: { data: { full_name: name, phone: fields.phone || '' } }
     });
-    if (error) return toast('Could not create your Supabase account: ' + displayError(error));
+    if (error) {
+      console.error('Hatupotezi account creation failed.', error);
+      return toast('Could not create your account. Check your details and try again.');
+    }
     if (!data.session || !data.user) {
       if (data.user) {
         db.account = accountFor(data.user, { name, email, phone: fields.phone || '' });
@@ -293,12 +300,13 @@
         setSession(false);
         render();
       }
-      return toast('Check your email to confirm your Supabase account, then sign in.');
+      return toast('Check your email to confirm your Hatupotezi account, then sign in.');
     }
     try {
       await openWorkspace(data.user);
     } catch (loadError) {
-      toast('Signed in, but the cloud workspace could not be loaded: ' + displayError(loadError));
+      console.error('Signed in, but the online workspace could not be loaded.', loadError);
+      toast('You are signed in, but your workspace could not be loaded. Try again.');
     }
   }
 
@@ -312,7 +320,8 @@
       try {
         await openWorkspace(data.user);
       } catch (loadError) {
-        loginErr('Signed in, but your cloud workspace could not be loaded: ' + displayError(loadError));
+        console.error('Signed in, but the online workspace could not be loaded.', loadError);
+        loginErr('You are signed in, but your workspace could not be loaded. Try again.');
       }
       return;
     }
@@ -331,27 +340,29 @@
       options: { data: { full_name: localAccount.name, phone: localAccount.phone || '' } }
     });
     if (registerError) {
-      return loginErr('Your local password is correct, but cloud sign-in could not be set up: ' + displayError(registerError));
+      console.error('Could not set up online sign-in for the existing account.', registerError);
+      return loginErr('Your password is correct, but online sign-in could not be set up. Try again later.');
     }
     if (!registered.session || !registered.user) {
-      return loginErr('Check your email to confirm cloud sign-in, then return and sign in again.');
+      return loginErr('Check your email to confirm your account, then return and sign in again.');
     }
     try {
       await openWorkspace(registered.user);
-      toast('Your existing records were moved to your Supabase workspace.');
+      toast('Your existing records were added to your online workspace.');
     } catch (loadError) {
-      loginErr('Cloud sign-in succeeded, but your workspace could not be loaded: ' + displayError(loadError));
+      console.error('Online sign-in succeeded, but the workspace could not be loaded.', loadError);
+      loginErr('You are signed in, but your workspace could not be loaded. Try again.');
     }
   }
 
   async function signOutCloud() {
     if (!await ask({
       title: 'Sign out?',
-      message: 'Your records stay saved on this device and in your Supabase workspace.',
+      message: 'Your records stay saved on this device and sync to your online workspace.',
       confirmText: 'Sign out'
     })) return;
     if (!await flushCloudSave()) {
-      return toast('Your changes are still only on this device. Reconnect and sync before signing out.');
+      return toast('Your latest changes are not synced yet. Reconnect and sync before signing out.');
     }
     const { error } = await client.auth.signOut({ scope: 'local' });
     if (error) return toast('Could not sign out: ' + displayError(error));
@@ -371,7 +382,7 @@
   async function deactivateCloud() {
     if (!await ask({
       title: 'Deactivate your account?',
-      message: 'You will be signed out. Your records remain in your Supabase workspace.',
+      message: 'You will be signed out. Your records remain in your online workspace.',
       confirmText: 'Deactivate account',
       danger: true
     })) return;
@@ -390,7 +401,7 @@
   async function eraseCloudWorkspace(title) {
     if (!await ask({
       title: title || 'Delete everything?',
-      message: 'This permanently removes your workspace from this device and Supabase. Your Supabase sign-in account is not deleted; remove it separately from Supabase if needed.',
+      message: 'This permanently removes your workspace from this device and online storage. Your Hatupotezi sign-in account will not be deleted.',
       confirmText: 'Yes, delete everything',
       danger: true,
       typed: 'DELETE'
@@ -398,9 +409,15 @@
     clearTimeout(writeTimer);
     queuedData = null;
     if (activeWrite) await activeWrite;
+    if (db.account && !forgetLocalWorkspace(db.account)) {
+      return toast('Could not clear the saved copy on this device. Nothing was deleted online.');
+    }
     if (cloudUser) {
       const { error } = await client.from(TABLE).delete().eq('user_id', cloudUser.id);
-      if (error) return toast('Could not delete the Supabase workspace: ' + displayError(error));
+      if (error) {
+        console.error('Could not delete the online workspace.', error);
+        return toast('Could not delete your online workspace. Try again later.');
+      }
       const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
       if (signOutError) return toast('Workspace deleted, but sign-out failed: ' + displayError(signOutError));
     }
@@ -412,7 +429,8 @@
       pendingUserId = null;
       pendingBaseVersion = null;
     } catch (error) {
-      toast('The Supabase workspace was deleted, but local data could not be cleared: ' + displayError(error));
+      console.error('The online workspace was deleted, but local data could not be cleared.', error);
+      toast('Your online workspace was deleted, but saved data could not be cleared from this device.');
     }
     db = emptyDB();
     db.invoices = [];
@@ -429,7 +447,7 @@
     if (!cloudUser) return;
     if (queuedData && !await ask({
       title: 'Load the latest cloud copy?',
-      message: 'This replaces the unsynced changes on this device.',
+      message: 'This replaces the unsynced changes saved on this device.',
       confirmText: 'Replace local copy',
       danger: true
     })) return;
@@ -459,7 +477,7 @@
   async function replaceCloudWithLocal() {
     if (!cloudUser || !await ask({
       title: 'Replace the cloud workspace?',
-      message: 'This overwrites the newer cloud workspace with all records currently on this device.',
+      message: 'This overwrites the newer online workspace with all records currently on this device.',
       confirmText: 'Replace cloud data',
       danger: true
     })) return;
@@ -472,20 +490,24 @@
       markPendingChange(cloudUser);
       syncConflict = false;
       syncError = '';
-      if (await flushCloudSave()) toast('Cloud workspace replaced with this device.');
+      if (await flushCloudSave()) toast('Online workspace replaced with this device.');
     } catch (error) {
-      toast('Could not replace the cloud workspace: ' + displayError(error));
+      console.error('Could not replace the online workspace.', error);
+      toast('Could not replace your online workspace. Try again later.');
     }
   }
 
   function loginScreenCloud() {
     if (!db.account) {
-      $('#root').innerHTML = `<main class="onboard">${obAside()}<div class="ob-main"><section class="onboardbox"><div class="eyebrow">WELCOME BACK</div><h1>Sign in to Hatupotezi</h1><p>Sign in with your Supabase account to access your cloud workspace.</p><form class="formgrid" onsubmit="doLogin(event)"><div class="field full"><label>Email address</label><input name="email" type="email" autocomplete="username" inputmode="email" required></div><div class="field full"><label>Password</label><input name="password" type="password" autocomplete="current-password" required autofocus></div><div id="loginerr" class="notice danger-note full hidden" role="alert"></div><div class="formend" style="justify-content:space-between"><button type="button" class="rowbtn" onclick="forgotPw()">Forgot password?</button><button class="primary">Sign in →</button></div></form><div class="or-new"><span>New to Hatupotezi?</span><button type="button" class="secondary" onclick="onboard()">Create an account</button></div></section></div></main>`;
+      $('#root').innerHTML = `<main class="onboard">${obAside()}<div class="ob-main"><section class="onboardbox"><div class="eyebrow">WELCOME BACK</div><h1>Sign in to Hatupotezi</h1><p>Sign in to your Hatupotezi account to access your online workspace.</p><form class="formgrid" onsubmit="doLogin(event)"><div class="field full"><label>Email address</label><input name="email" type="email" autocomplete="username" inputmode="email" required></div><div class="field full"><label>Password</label><input name="password" id="cloud-login-password" type="password" autocomplete="current-password" required autofocus><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#cloud-login-password').type=this.checked?'text':'password'"> Show password</label></div><div id="loginerr" class="notice danger-note full hidden" role="alert"></div><div class="formend" style="justify-content:space-between"><button type="button" class="rowbtn" onclick="forgotPw()">Forgot password?</button><button class="primary">Sign in →</button></div></form><div class="or-new"><span>New to Hatupotezi?</span><button type="button" class="secondary" onclick="onboard()">Create an account</button></div></section></div></main>`;
+      if (savedLocalAccounts().length) {
+        $('#root .onboardbox')?.insertAdjacentHTML('beforeend', '<button type="button" class="rowbtn" onclick="chooseSavedAccount()">Use another account saved on this device</button>');
+      }
       return;
     }
     originalLoginScreen();
     const intro = $('#root .onboardbox > p');
-    if (intro) intro.textContent = 'Sign in with your Supabase account to access your cloud workspace.';
+    if (intro) intro.textContent = 'Sign in to your Hatupotezi account to access your online workspace.';
     const label = $('#root .onboardbox form .field.full:nth-child(2) label');
     if (label) label.textContent = 'Password';
   }
@@ -495,43 +517,34 @@
     const intro = $('#root .onboardbox > p');
     if (intro) {
       intro.textContent = db.account
-        ? 'Your business workspace syncs to your private Supabase account when you are online.'
-        : 'Create your Supabase account to save your business records and access them on other devices.';
+        ? 'Your business workspace syncs online so you can access it on other devices.'
+        : 'Create your Hatupotezi account to save your business records and access them on other devices.';
     }
     const notice = $('#root .onboardbox .notice.warn');
-    if (notice) notice.textContent = 'This browser also keeps a local copy for offline use. Download regular backups from Settings.';
+    if (notice) notice.textContent = 'A copy is kept on this device for offline use. Download regular backups from Settings.';
     const passwordHint = $('#root input[name="password"]')?.nextElementSibling;
-    if (passwordHint) passwordHint.textContent = 'Used to sign in to your Supabase account.';
+    if (passwordHint) passwordHint.textContent = 'Used to sign in to your Hatupotezi account.';
     if (!db.account) {
       const prompt = document.createElement('div');
       prompt.className = 'or-new';
-      prompt.innerHTML = '<span>Already have a Supabase account?</span><button type="button" class="secondary">Sign in</button>';
+      prompt.innerHTML = '<span>Already have a Hatupotezi account?</span><button type="button" class="secondary">Sign in</button>';
       prompt.querySelector('button').onclick = loginScreenCloud;
       $('#root .onboardbox')?.append(prompt);
     }
   }
 
   function showCloudError(error) {
-    $('#root').innerHTML = `<main class="onboard"><section class="onboardbox"><div class="eyebrow">CLOUD CONNECTION</div><h1>Could not connect to Supabase.</h1><p>${esc(displayError(error))}</p><p>Your records were not replaced. Check the Supabase URL, public key, network, and table setup, then try again.</p><button class="primary" onclick="location.reload()">Try again</button></section></main>`;
+    console.error('Could not connect to the Hatupotezi workspace.', error);
+    $('#root').innerHTML = `<main class="onboard"><section class="onboardbox"><div class="eyebrow">WORKSPACE CONNECTION</div><h1>Could not connect to your workspace.</h1><p>Your records were not replaced. Check your internet connection and try again. If the problem continues, contact support.</p><button class="primary" onclick="location.reload()">Try again</button></section></main>`;
   }
 
   async function bootCloud() {
     if (!configured) return;
     document.querySelector('#root').innerHTML = '<main class="onboard"><section class="onboardbox"><h1>Connecting to your workspace…</h1></section></main>';
     if (!createClient) {
-      try {
-        createClient = await new Promise((resolve, reject) => {
-          const script = document.createElement('script');
-          script.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
-          script.onload = () => {
-            if (window.supabase?.createClient) resolve(window.supabase.createClient);
-            else reject(new Error('The Supabase client library loaded without its createClient API.'));
-          };
-          script.onerror = () => reject(new Error('The Supabase client library could not be loaded.'));
-          document.head.append(script);
-        });
-      } catch (error) {
-        showCloudError(error);
+      if (window.supabase?.createClient) createClient = window.supabase.createClient;
+      else {
+        showCloudError(new Error('The bundled Supabase client library is unavailable.'));
         return;
       }
     }
@@ -609,7 +622,7 @@
     },
     loadLatest: loadLatestCloudCopy,
     replaceCloud: replaceCloudWithLocal,
-    settingsCard: () => `<section class="settings-card"><h3>Supabase cloud storage</h3><p>Your complete workspace syncs to your private Supabase account when you are online. This browser also keeps a local copy for offline use.</p><div class="statline"><span>Signed in</span><strong>${esc(cloudUser?.email || 'No')}</strong></div><div class="statline"><span>Last successful sync</span><strong>${lastSync ? esc(lastSync.toLocaleString()) : 'Not synced yet'}</strong></div>${syncError ? `<div class="notice danger-note">${esc(syncError)}</div>` : ''}<div class="actions"><button class="secondary" onclick="hatupoteziCloud.syncNow()">Sync now</button>${syncConflict ? `<button class="secondary" onclick="hatupoteziCloud.loadLatest()">Load latest cloud copy</button><button class="danger" onclick="hatupoteziCloud.replaceCloud()">Replace cloud with this device</button>` : ''}</div></section>`
+    settingsCard: () => `<section class="settings-card"><h3>Online storage & sync</h3><p>Your complete workspace syncs online when you are connected. A copy is kept on this device for offline use.</p><div class="statline"><span>Signed in</span><strong>${esc(cloudUser?.email || 'No')}</strong></div><div class="statline"><span>Last successful sync</span><strong>${lastSync ? esc(lastSync.toLocaleString()) : 'Not synced yet'}</strong></div>${syncError ? `<div class="notice danger-note">${esc(syncError)}</div>` : ''}<div class="actions"><button class="secondary" onclick="hatupoteziCloud.syncNow()">Sync now</button>${syncConflict ? `<button class="secondary" onclick="hatupoteziCloud.loadLatest()">Load latest online copy</button><button class="danger" onclick="hatupoteziCloud.replaceCloud()">Replace online copy with this device</button>` : ''}</div></section>`
   };
 
   if (configured) {

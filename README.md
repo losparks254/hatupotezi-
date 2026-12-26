@@ -22,9 +22,12 @@ staff photos. The standalone HTML file remains local-only.
    };
    ```
 
-4. Host and open `index.html` from your site over HTTPS. Add that site URL to
-   the Supabase Auth URL configuration. If email confirmation is enabled,
-   users must confirm their address before signing in.
+4. Deploy the repository root to **Cloudflare Pages** with no build command.
+   The root `_headers` file adds browser security headers; GitHub Pages does
+   not apply that file. In Cloudflare, enable HTTPS redirects and use a
+   production domain you control. Add the exact production URL (and any
+   intentional preview URLs) to Supabase **Authentication → URL
+   Configuration**. Never allow arbitrary redirect URLs.
 5. Create an account or sign in. Existing local accounts can migrate their
    records by signing in with their current local email and password.
 
@@ -39,4 +42,39 @@ overwritten; choose whether to load the cloud copy or replace it with this
 device in **Settings → Backup & privacy**.
 
 If the Supabase URL or key is not configured, the app continues using local
-browser storage.
+browser storage. On this device, creating another local account keeps the
+previous account's workspace saved separately; choose **Use another account
+saved on this device** on the sign-in screen to return to it. These saved
+workspaces remain only in this browser and are not a substitute for an
+off-device backup.
+
+## Production security checklist
+
+- In Supabase **Authentication → Providers**, keep email confirmation enabled
+  and configure a trusted SMTP provider before opening registration publicly.
+- In **Authentication → Rate Limits**, retain conservative limits. CAPTCHA
+  requires adding its token flow to the app before enabling it in Supabase;
+  enabling dashboard enforcement alone will block the current forms.
+- Set the minimum password length to at least 12 characters and enable leaked
+  password protection if available. This app enforces the same 12-character
+  minimum in its sign-up and password-reset flows.
+- Keep **Row Level Security** enabled on `hatupotezi_workspaces`. Run
+  `supabase-schema.sql` in the intended Supabase project, then verify that an
+  unauthenticated request cannot read rows and one authenticated account
+  cannot read or modify another account's workspace.
+- In Cloudflare Pages, confirm that response headers are present on the
+  production site. Configure **Always Use HTTPS**. Enable HSTS only after
+  confirming the entire domain (including any subdomains covered by the rule)
+  is HTTPS-only.
+- Protect GitHub, Cloudflare, Supabase, and email accounts with unique
+  passwords and MFA. Do not enable mandatory Supabase MFA until the app has a
+  tested MFA enrollment and sign-in flow.
+- Review access logs, keep offline backups encrypted and private, and test
+  account recovery before storing real customer or financial records.
+
+The browser app currently uses inline event handlers, so its Content Security
+Policy allows inline scripts. The policy and other controls reduce risk, but
+this is not equivalent to a strict nonce-based CSP; removing that allowance
+requires refactoring those handlers. Cloudflare hosting, CSP, and RLS cannot
+prevent phishing, compromised devices, stolen sessions, or vulnerabilities
+that have not yet been found.

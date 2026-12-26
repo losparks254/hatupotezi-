@@ -2,4 +2,6 @@ HATUPOTEZI ANALYTICS
 
 Easiest: double-click Hatupotezi-3-Standalone.html (works on its own).
 Installable app: open index.html from a web host (or localhost) so the phone can install it.
-Your records stay in your browser, so download a backup from Settings often.
+Your records stay in your browser. Creating another account keeps each
+workspace separate on this device; use "Use another account saved on this
+device" to return to one. Export a backup from Settings for off-device recovery.
