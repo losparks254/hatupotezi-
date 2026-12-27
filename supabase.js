@@ -3,6 +3,7 @@
   let createClient = window.supabase?.createClient;
   const originalLoginScreen = loginScreen;
   const originalOnboard = onboard;
+  const originalSettingsContent = settingsContent;
   const configured = Boolean(config.url && config.anonKey);
   const TABLE = 'hatupotezi_workspaces';
   let client = null;
@@ -23,6 +24,165 @@
 
   function displayError(error) {
     return error?.message || String(error);
+  }
+
+  async function mfaRequired() {
+    const { data, error } = await client.rpc('hatupotezi_mfa_required');
+    if (error) {
+      const failure = new Error('Could not verify your account security settings: ' + displayError(error));
+      failure.mfaCheck = true;
+      throw failure;
+    }
+    return data === true;
+  }
+
+  async function requireMfa(user) {
+    try {
+      if (!await mfaRequired()) return true;
+      const { data: assurance, error: assuranceError } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (assuranceError) throw assuranceError;
+      if (assurance.currentLevel === 'aal2') return true;
+
+      const { data, error } = await client.auth.mfa.listFactors();
+      if (error) throw error;
+      const factor = data.totp[0];
+      if (factor) {
+        modal('Verify your identity', `<p>Enter the current six-digit code from your authenticator app to continue.</p><form class="formgrid" onsubmit="verifyHatupoteziMfa(event,'${esc(user.id)}','${esc(factor.id)}')"><div class="field full"><label>Authenticator code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required autofocus></div><div class="formend"><button class="primary">Verify and continue</button></div></form>`);
+      } else {
+        await beginMfaEnrollment(user);
+      }
+      return false;
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      failure.mfaCheck = true;
+      throw failure;
+    }
+  }
+
+  async function beginMfaEnrollment(user) {
+    const { data: factors, error: listError } = await client.auth.mfa.listFactors();
+    if (listError) throw listError;
+    for (const factor of factors.all.filter(item => item.factor_type === 'totp' && item.status !== 'verified')) {
+      const { error } = await client.auth.mfa.unenroll({ factorId: factor.id });
+      if (error) throw error;
+    }
+    const { data, error } = await client.auth.mfa.enroll({
+      factorType: 'totp',
+      friendlyName: 'Hatupotezi authenticator',
+      issuer: 'Hatupotezi'
+    });
+    if (error) throw error;
+    showMfaEnrollment(data, user);
+  }
+
+  function showMfaEnrollment(factor, user) {
+    const qrCode = factor.totp?.qr_code;
+    const secret = factor.totp?.secret;
+    if (!qrCode || !secret || !factor.id) {
+      throw new Error('Supabase did not return the authenticator setup details.');
+    }
+    modal('Set up an authenticator app', `<p>Scan this QR code with an authenticator app, then enter its six-digit code. Keep access to your authenticator so you can sign in later.</p><img src="${esc(qrCode)}" alt="Authenticator setup QR code" style="display:block;width:200px;height:200px;margin:16px auto"><p>If you cannot scan the code, enter this setup key manually:</p><p><code>${esc(secret)}</code></p><form class="formgrid" onsubmit="verifyHatupoteziMfaSetup(event,'${esc(user?.id || '')}','${esc(factor.id)}')"><div class="field full"><label>Authenticator code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required autofocus></div><div class="formend"><button class="secondary" type="button" onclick="closeModal()">Cancel</button><button class="primary">Verify and enable MFA</button></div></form>`);
+  }
+
+  async function verifyMfaCode(factorId, code) {
+    const { error } = await client.auth.mfa.challengeAndVerify({ factorId, code });
+    if (error) {
+      console.error('Authenticator verification failed.', error);
+      toast('That authenticator code could not be verified. Check the code and try again.');
+      return false;
+    }
+    return true;
+  }
+
+  async function verifyMfaForWorkspace(e, userId, factorId) {
+    e.preventDefault();
+    const fields = Object.fromEntries(new FormData(e.target));
+    if (!await verifyMfaCode(factorId, String(fields.code || ''))) return;
+    const { data, error } = await client.auth.getUser();
+    if (error) {
+      console.error('Could not identify the signed-in user after MFA verification.', error);
+      return toast('Your code was verified, but your account could not be loaded. Please try again.');
+    }
+    if (data.user?.id !== userId) return toast('The signed-in account changed. Please sign in again.');
+    closeModal();
+    try {
+      await openWorkspace(data.user);
+    } catch (loadError) {
+      console.error('MFA succeeded, but the online workspace could not be loaded.', loadError);
+      loginErr('Your code was verified, but the workspace could not be loaded. Try again.');
+    }
+  }
+
+  async function verifyMfaSetup(e, userId, factorId) {
+    e.preventDefault();
+    const fields = Object.fromEntries(new FormData(e.target));
+    if (!await verifyMfaCode(factorId, String(fields.code || ''))) return;
+    if (!userId) {
+      const { data, error } = await client.auth.getUser();
+      if (error) {
+        console.error('Could not identify the signed-in user after MFA setup.', error);
+        return toast('MFA was verified, but your account could not be loaded. Please try again.');
+      }
+      userId = data.user?.id || '';
+    }
+    const { error } = await client.rpc('set_hatupotezi_mfa_enabled', { p_enabled: true });
+    if (error) {
+      console.error('Authenticator was verified, but MFA could not be enabled.', error);
+      return toast('Your authenticator was verified, but MFA could not be enabled. Please try again.');
+    }
+    closeModal();
+    toast('Authenticator app verification is now enabled for your account.');
+    if (userId) {
+      const { data, error: userError } = await client.auth.getUser();
+      if (userError) {
+        console.error('MFA is enabled, but the signed-in account could not be loaded.', userError);
+        return toast('MFA is enabled. Sign in again to continue.');
+      }
+      if (data.user?.id === userId) {
+        try {
+          await openWorkspace(data.user);
+        } catch (loadError) {
+          console.error('MFA is enabled, but the workspace could not be loaded.', loadError);
+          toast('MFA is enabled, but the workspace could not be loaded. Please try again.');
+        }
+      }
+    }
+  }
+
+  async function manageMfa() {
+    if (!cloudUser) return toast('Sign in to manage authenticator verification.');
+    try {
+      const enabled = await mfaRequired();
+      const { data, error } = await client.auth.mfa.listFactors();
+      if (error) throw error;
+      const factor = data.totp[0];
+      if (enabled && !factor) {
+        await beginMfaEnrollment(cloudUser);
+        return;
+      }
+      if (!factor) {
+        await beginMfaEnrollment(cloudUser);
+        return;
+      }
+      modal(enabled ? 'Disable authenticator verification?' : 'Enable authenticator verification?', `<p>${enabled ? 'Verify your identity to turn off the extra sign-in step.' : 'Verify your identity to require an authenticator code when accessing this workspace.'}</p><form class="formgrid" onsubmit="updateHatupoteziMfa(event,'${esc(factor.id)}',${enabled ? 'false' : 'true'})"><div class="field full"><label>Authenticator code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required autofocus></div><div class="formend"><button class="primary">${enabled ? 'Disable MFA' : 'Enable MFA'}</button></div></form>`);
+    } catch (error) {
+      console.error('Could not load authenticator settings.', error);
+      toast('Could not load authenticator settings: ' + displayError(error));
+    }
+  }
+
+  async function updateMfa(e, factorId, enabled) {
+    e.preventDefault();
+    const fields = Object.fromEntries(new FormData(e.target));
+    if (!await verifyMfaCode(factorId, String(fields.code || ''))) return;
+    const { error } = await client.rpc('set_hatupotezi_mfa_enabled', { p_enabled: enabled });
+    if (error) {
+      console.error('Could not update authenticator verification.', error);
+      return toast('Your code was verified, but the MFA setting could not be changed. Please try again.');
+    }
+    closeModal();
+    toast(enabled ? 'Authenticator verification is enabled.' : 'Authenticator verification is disabled.');
+    render();
   }
 
   async function requestPasswordReset() {
@@ -150,6 +310,7 @@
   }
 
   async function openWorkspace(user) {
+    if (!await requireMfa(user)) return;
     queuedData = null;
     clearTimeout(writeTimer);
     getRemoteVersion(user);
@@ -282,7 +443,9 @@
     const email = String(fields.email || '').trim().toLowerCase();
     const password = String(fields.password || '');
     if (name.length < 2) return toast('Please enter your full name.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast('Please enter a valid email address.');
     if (password.length < 12) return toast('Password must be at least 12 characters.');
+    if (password !== String(fields.confirmPassword || '')) return toast('The passwords do not match.');
 
     const { data, error } = await client.auth.signUp({
       email,
@@ -294,19 +457,32 @@
       return toast('Could not create your account. Check your details and try again.');
     }
     if (!data.session || !data.user) {
-      if (data.user) {
-        db.account = accountFor(data.user, { name, email, phone: fields.phone || '' });
-        save();
-        setSession(false);
-        render();
-      }
-      return toast('Check your email to confirm your Hatupotezi account, then sign in.');
+      if (!data.user) return toast('Could not create your account. Check your details and try again.');
+      return modal('Confirm your email', `<p>Open the confirmation link sent to <strong>${esc(email)}</strong>. You can use your account after confirming your email address.</p><button class="primary" onclick="closeModal()">Got it</button>`);
     }
     try {
       await openWorkspace(data.user);
     } catch (loadError) {
       console.error('Signed in, but the online workspace could not be loaded.', loadError);
-      toast('You are signed in, but your workspace could not be loaded. Try again.');
+      toast(loadError.mfaCheck
+        ? 'Could not verify account security. Apply the updated supabase-schema.sql, then try again.'
+        : 'You are signed in, but your workspace could not be loaded. Try again.');
+    }
+  }
+
+  async function signInWithGoogle() {
+    try {
+      const { error } = await client.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin + window.location.pathname }
+      });
+      if (error) {
+        console.error('Google sign-in could not be started.', error);
+        toast('Could not continue with Google. Please try again.');
+      }
+    } catch (error) {
+      console.error('Google sign-in could not be started.', error);
+      toast('Could not continue with Google. Please try again.');
     }
   }
 
@@ -321,7 +497,9 @@
         await openWorkspace(data.user);
       } catch (loadError) {
         console.error('Signed in, but the online workspace could not be loaded.', loadError);
-        loginErr('You are signed in, but your workspace could not be loaded. Try again.');
+        loginErr(loadError.mfaCheck
+          ? 'Could not verify account security. Apply the updated supabase-schema.sql, then try again.'
+          : 'You are signed in, but your workspace could not be loaded. Try again.');
       }
       return;
     }
@@ -498,14 +676,22 @@
   }
 
   function loginScreenCloud() {
+    function addGoogleButton() {
+      const option = document.createElement('div');
+      option.className = 'or-new';
+      option.innerHTML = '<span>Or</span><button type="button" class="secondary" onclick="signInWithGoogle()">Continue with Google</button>';
+      $('#root .onboardbox')?.append(option);
+    }
     if (!db.account) {
       $('#root').innerHTML = `<main class="onboard">${obAside()}<div class="ob-main"><section class="onboardbox"><div class="eyebrow">WELCOME BACK</div><h1>Sign in to Hatupotezi</h1><p>Sign in to your Hatupotezi account to access your online workspace.</p><form class="formgrid" onsubmit="doLogin(event)"><div class="field full"><label>Email address</label><input name="email" type="email" autocomplete="username" inputmode="email" required></div><div class="field full"><label>Password</label><input name="password" id="cloud-login-password" type="password" autocomplete="current-password" required autofocus><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#cloud-login-password').type=this.checked?'text':'password'"> Show password</label></div><div id="loginerr" class="notice danger-note full hidden" role="alert"></div><div class="formend" style="justify-content:space-between"><button type="button" class="rowbtn" onclick="forgotPw()">Forgot password?</button><button class="primary">Sign in →</button></div></form><div class="or-new"><span>New to Hatupotezi?</span><button type="button" class="secondary" onclick="onboard()">Create an account</button></div></section></div></main>`;
+      addGoogleButton();
       if (savedLocalAccounts().length) {
         $('#root .onboardbox')?.insertAdjacentHTML('beforeend', '<button type="button" class="rowbtn" onclick="chooseSavedAccount()">Use another account saved on this device</button>');
       }
       return;
     }
     originalLoginScreen();
+    addGoogleButton();
     const intro = $('#root .onboardbox > p');
     if (intro) intro.textContent = 'Sign in to your Hatupotezi account to access your online workspace.';
     const label = $('#root .onboardbox form .field.full:nth-child(2) label');
@@ -525,6 +711,10 @@
     const passwordHint = $('#root input[name="password"]')?.nextElementSibling;
     if (passwordHint) passwordHint.textContent = 'Used to sign in to your Hatupotezi account.';
     if (!db.account) {
+      const googleOption = document.createElement('div');
+      googleOption.className = 'or-new';
+      googleOption.innerHTML = '<span>Or</span><button type="button" class="secondary" onclick="signInWithGoogle()">Continue with Google</button>';
+      $('#root .onboardbox form')?.after(googleOption);
       const prompt = document.createElement('div');
       prompt.className = 'or-new';
       prompt.innerHTML = '<span>Already have a Hatupotezi account?</span><button type="button" class="secondary">Sign in</button>';
@@ -535,7 +725,10 @@
 
   function showCloudError(error) {
     console.error('Could not connect to the Hatupotezi workspace.', error);
-    $('#root').innerHTML = `<main class="onboard"><section class="onboardbox"><div class="eyebrow">WORKSPACE CONNECTION</div><h1>Could not connect to your workspace.</h1><p>Your records were not replaced. Check your internet connection and try again. If the problem continues, contact support.</p><button class="primary" onclick="location.reload()">Try again</button></section></main>`;
+    const message = error?.mfaCheck
+      ? 'Apply the updated supabase-schema.sql in the Supabase SQL Editor, then reload this page.'
+      : 'Check your internet connection and try again. If the problem continues, contact support.';
+    $('#root').innerHTML = `<main class="onboard"><section class="onboardbox"><div class="eyebrow">WORKSPACE CONNECTION</div><h1>Could not connect to your workspace.</h1><p>Your records were not replaced. ${message}</p><button class="primary" onclick="location.reload()">Try again</button></section></main>`;
   }
 
   async function bootCloud() {
@@ -573,6 +766,7 @@
           await openWorkspace(data.session.user);
           if (passwordRecoveryPending) showPasswordRecovery();
         } catch (loadError) {
+          if (loadError?.mfaCheck) throw loadError;
           if (db.account?.email?.toLowerCase() !== data.session.user.email?.toLowerCase()) throw loadError;
           cloudUser = data.session.user;
           const pending = getPendingChange(data.session.user);
@@ -610,6 +804,10 @@
   window.deleteAccount = configured ? () => eraseCloudWorkspace('Delete account and workspace') : window.deleteAccount;
   window.loginScreen = configured ? loginScreenCloud : window.loginScreen;
   window.onboard = configured ? onboardCloud : window.onboard;
+  window.signInWithGoogle = configured ? signInWithGoogle : window.signInWithGoogle;
+  window.verifyHatupoteziMfa = verifyMfaForWorkspace;
+  window.verifyHatupoteziMfaSetup = verifyMfaSetup;
+  window.updateHatupoteziMfa = updateMfa;
   window.forgotPw = configured ? requestPasswordReset : window.forgotPw;
   window.submitSupabasePasswordReset = submitPasswordRecovery;
   window.hatupoteziCloud = {
@@ -623,7 +821,14 @@
     },
     loadLatest: loadLatestCloudCopy,
     replaceCloud: replaceCloudWithLocal,
+    manageMfa,
     settingsCard: () => `<section class="settings-card"><h3>Online storage & sync</h3><p>Your complete workspace syncs online when you are connected. A copy is kept on this device for offline use.</p><div class="statline"><span>Signed in</span><strong>${esc(cloudUser?.email || 'No')}</strong></div><div class="statline"><span>Last successful sync</span><strong>${lastSync ? esc(lastSync.toLocaleString()) : 'Not synced yet'}</strong></div>${syncError ? `<div class="notice danger-note">${esc(syncError)}</div>` : ''}<div class="actions"><button class="secondary" onclick="hatupoteziCloud.syncNow()">Sync now</button>${syncConflict ? `<button class="secondary" onclick="hatupoteziCloud.loadLatest()">Load latest online copy</button><button class="danger" onclick="hatupoteziCloud.replaceCloud()">Replace online copy with this device</button>` : ''}</div></section>`
+  };
+
+  settingsContent = function () {
+    const content = originalSettingsContent();
+    if (settingsTab !== 'security' || !configured || !cloudUser) return content;
+    return content + `<section class="settings-card"><h3>Authenticator app</h3><p>Add an authenticator code as a second sign-in step. Once enabled, the workspace requires a verified code for access.</p><button class="secondary" onclick="hatupoteziCloud.manageMfa()">Manage authenticator verification</button></section>`;
   };
 
   if (configured) {

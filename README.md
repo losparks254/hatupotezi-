@@ -27,11 +27,18 @@ use configured cloud sync.
 ## Enable Supabase cloud storage
 
 1. Create a Supabase project and enable **Email** sign-in under
-   **Authentication → Providers**.
-2. In the Supabase SQL Editor, run [`supabase-schema.sql`](./supabase-schema.sql).
-   This creates the private workspace table and row-level security policies.
-   The setup script can be rerun safely and does not delete workspace data.
-3. Copy your project URL and **publishable/anon key** from the Supabase project
+   **Authentication → Providers**. Keep email confirmation enabled.
+2. To offer Google sign-in, enable the **Google** provider in Supabase and add
+   its OAuth client ID and secret. In Google Cloud, allow the Supabase callback
+   URL shown in the provider settings (usually
+   `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`). Add your deployed
+   app URL to Supabase **Authentication → URL Configuration**.
+3. In the Supabase SQL Editor, run [`supabase-schema.sql`](./supabase-schema.sql).
+   This creates the private workspace table, row-level security policies, and
+   optional per-account MFA enforcement. Re-run this updated script on existing
+   projects before deploying the MFA-enabled app. The setup script can be
+   rerun safely and does not delete workspace data.
+4. Copy your project URL and **publishable/anon key** from the Supabase project
    API settings into [`supabase-config.js`](./supabase-config.js):
 
    ```js
@@ -41,14 +48,19 @@ use configured cloud sync.
    };
    ```
 
-4. Deploy the repository root to **Cloudflare Pages** with no build command.
+5. Deploy the repository root to **Cloudflare Pages** with no build command.
    The root `_headers` file adds browser security headers; GitHub Pages does
    not apply that file. In Cloudflare, enable HTTPS redirects and use a
    production domain you control. Add the exact production URL (and any
    intentional preview URLs) to Supabase **Authentication → URL
    Configuration**. Never allow arbitrary redirect URLs.
-5. Create an account or sign in. Existing local accounts can migrate their
-   records by signing in with their current local email and password.
+6. Create an account or sign in. Email sign-up requires confirming the address
+   before Hatupotezi opens the workspace. Google sign-in is available when the
+   Google provider is configured. Existing local accounts can migrate their
+   records by signing in with their current local email and password. Signed-in
+   users can enable authenticator-app MFA in **Settings → Security & sessions**.
+   Keep a secure backup of the authenticator; the app does not currently issue
+   MFA recovery codes.
 
 Only the public publishable/anon key belongs in the browser. **Never** put a
 Supabase `service_role` key in this project. The SQL policies restrict each
@@ -95,17 +107,19 @@ the test.
 - Set the minimum password length to at least 12 characters and enable leaked
   password protection if available. This app enforces the same 12-character
   minimum in its sign-up and password-reset flows.
-- Keep **Row Level Security** enabled on `hatupotezi_workspaces`. Run
-  `supabase-schema.sql` in the intended Supabase project, then verify that an
-  unauthenticated request cannot read rows and one authenticated account
-  cannot read or modify another account's workspace.
+- Keep **Row Level Security** enabled on `hatupotezi_workspaces` and
+  `hatupotezi_mfa_settings`. Run the updated `supabase-schema.sql` in the
+  intended Supabase project, then verify that an unauthenticated request
+  cannot read rows, one authenticated account cannot access another account's
+  workspace, and an account with MFA enabled cannot access its workspace at
+  assurance level `aal1`.
 - In Cloudflare Pages, confirm that response headers are present on the
   production site. Configure **Always Use HTTPS**. Enable HSTS only after
   confirming the entire domain (including any subdomains covered by the rule)
   is HTTPS-only.
 - Protect GitHub, Cloudflare, Supabase, and email accounts with unique
-  passwords and MFA. Do not enable mandatory Supabase MFA until the app has a
-  tested MFA enrollment and sign-in flow.
+  passwords and MFA. Do not enable global mandatory Supabase MFA; users can
+  enable MFA per account in Hatupotezi after running the updated schema.
 - Review access logs, keep offline backups encrypted and private, and test
   account recovery before storing real customer or financial records.
 
