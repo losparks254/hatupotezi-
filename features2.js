@@ -59,15 +59,15 @@ async function eraseEverything(title){if(!await ask({title:title||'Delete everyt
 function deleteAccount(){eraseEverything('Delete account and workspace')}
 async function deactivate(){if(!await ask({title:'Deactivate your account?',message:'You will be signed out and the account is switched off. Your records stay on this device and come back when you sign in again with your password.',confirmText:'Deactivate account',danger:true}))return;db.account.status='deactivated';save();setSession(false);render()}
 // ---------------- Splash screen ----------------
-function showSplash(ms=9000){if($('#splash'))return;let s=document.createElement('div'),msgs=['Counting your sales…','Checking your stock…','Tidying your invoices…','Polishing your dashboard…','Almost ready…'];s.id='splash';s.innerHTML=`<div class="sp-glow"></div><div class="sp-in"><img class="sp-logo" src="logo-full.jpg" alt="Hatupotezi Analytics"><p class="sp-tag"><span>Know</span> <span>your</span> <span>business.</span></p><div class="sp-bar"><i style="animation-duration:${ms}ms"></i></div><div class="sp-note" id="spnote">${msgs[0]}</div></div><button class="sp-skip" onclick="endSplash()">Skip</button>`;document.body.append(s);document.body.classList.add('splashing');let k=0;window._spI=setInterval(()=>{k=(k+1)%msgs.length;let n=$('#spnote');if(n)n.textContent=msgs[k]},ms/msgs.length);window._spT=setTimeout(endSplash,ms)}
-function endSplash(){clearTimeout(window._spT);clearInterval(window._spI);let s=$('#splash');if(!s)return;s.classList.add('out');setTimeout(()=>{s.remove();document.body.classList.remove('splashing')},550)}
+function showSplash(ms=9000){if($('#splash'))return;let s=document.createElement('div'),msgs=['Counting your sales…','Checking your stock…','Tidying your invoices…','Polishing your dashboard…','Almost ready…'];s.id='splash';s.innerHTML=`<div class="sp-glow"></div><div class="sp-in"><img class="sp-logo" src="logo-full.jpg" alt="Hatupotezi Analytics"><p class="sp-tag"><span>Know</span> <span>your</span> <span>business.</span></p><div class="sp-bar"><i style="animation-duration:${ms}ms"></i></div><div class="sp-note" id="spnote">${msgs[0]}</div></div>`;document.body.append(s);document.body.classList.add('splashing');let k=0;window._spI=setInterval(()=>{k=(k+1)%msgs.length;let n=$('#spnote');if(n)n.textContent=msgs[k]},ms/msgs.length);window._spT=setTimeout(endSplash,ms)}
+function endSplash(){clearTimeout(window._spT);clearInterval(window._spI);let s=$('#splash');if(!s)return;s.classList.add('out');setTimeout(()=>{s.remove();document.body.classList.remove('splashing','app-loading')},550)}
 // ---------------- Render wrapper (login gate + splash) ----------------
 const _render1=render;
 render=function(){
 if(db.account&&db.account.status==='deactivated'&&!hasSession()){loginScreen();return}
 if(db.account&&!hasSession()){loginScreen();return}
-migrateStaff();_render1();
-if(window._needSplash&&isReady()&&hasSession()){window._needSplash=false;showSplash(9000)}};
+if(window._needSplash&&isReady()&&hasSession()){window._needSplash=false;showSplash(9000)}
+migrateStaff();_render1()};
 // ---------------- Input rules: words vs numbers ----------------
 const RULES=[
 ['person',/^(your )?full (legal )?name|member name|contact person|emergency contact name|location manager|^manager|responsible person|^customer name|^buyer\b/i],

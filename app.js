@@ -1,4 +1,5 @@
 'use strict';
+document.body.classList.add('app-loading');
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),uid=()=>crypto.randomUUID?.()||'id-'+Date.now()+'-'+Math.random().toString(36).slice(2),localDate=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),today=()=>localDate(new Date()),STORE='hatupotezi_v1';
 const categories=['Shop / kiosk / mama mboga','Supermarket or minimart','Wholesale & distribution','Farm or agribusiness','Restaurant, hotel or food','Manufacturing & production','Professional services','Transport & logistics','Building, hardware & property','Health, pharmacy & wellness','Salon, barber & beauty','M-Pesa, cyber & mobile services','Education & training','Other business'];
 const ICONS={

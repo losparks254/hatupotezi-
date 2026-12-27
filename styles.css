@@ -585,7 +585,6 @@ input.bad,select.bad,textarea.bad{border-color:#d93a4a!important;box-shadow:0 0 
 #splash .sp-tag{margin:18px 0 26px;font:600 1.05rem 'Plus Jakarta Sans',system-ui,sans-serif;letter-spacing:.04em;color:#a9e6c7;min-height:1.6em;transition:opacity .4s}
 #splash .sp-bar{width:min(300px,70vw);height:6px;border-radius:6px;background:rgba(255,255,255,.14);overflow:hidden}
 #splash .sp-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#0d8a55,#f2a916);border-radius:6px}
-#splash .sp-skip{position:absolute;bottom:28px;right:24px;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:9px 18px;font:600 .85rem inherit;cursor:pointer;opacity:0;animation:spIn .5s ease 3s forwards}
 #splash .sp-beads{position:absolute;top:0;left:0;right:0;height:8px;background:linear-gradient(90deg,#0d8a55 0 25%,#d93a4a 25% 50%,#fff 50% 75%,#f2a916 75%)}
 @keyframes spIn{from{opacity:0}to{opacity:1}}@keyframes spPop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}@keyframes spFloat{50%{transform:translateY(-8px)}}
 @media(prefers-reduced-motion:reduce){#splash *{animation:none!important}}
@@ -610,6 +609,7 @@ input.bad,select.bad,textarea.bad{border-color:#d93a4a!important;box-shadow:0 0 
 #splash .sp-bar i{animation:spBar linear forwards}
 #splash .sp-note{margin-top:14px;font-size:.9rem;color:#cfeadc;min-height:1.4em}
 body.splashing{overflow:hidden}
+body.app-loading #root{visibility:hidden}
 @keyframes spBar{to{width:100%}}@keyframes spWord{to{opacity:1;transform:none}}@keyframes spGlow{50%{transform:scale(1.15);opacity:.7}}
 #splash .sp-logo{mix-blend-mode:normal;-webkit-mask-image:radial-gradient(ellipse 62% 62% at 50% 50%,#000 62%,transparent 100%);mask-image:radial-gradient(ellipse 62% 62% at 50% 50%,#000 62%,transparent 100%)}
 #splash{background:#011a05}#splash .sp-glow{display:none}
