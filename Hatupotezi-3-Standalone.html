@@ -1476,8 +1476,8 @@ ${rows.length?`<div class="metrics" style="margin-top:18px">${metric(mn[m]+' now
 const _an=analytics;analytics=function(){return _an().replace(/(<\/div>)(<div class="grid two">)/,'$1<div style="margin-bottom:16px"><button class="primary" onclick="go(\'trends\')">'+ic('chart')+' Open full graphs &amp; compare</button></div>$2')};
 // ================= START =================
 db.invoices=db.invoices||[];migrateStaff();syncInvReminders();invSnapshot();
-render();
 showSplash(9000);
+render();
 if(isReady()&&hasSession())refreshFX(true);
 </script><script>/* Hatupotezi standalone feature parity */
 db.stockBatches=Array.isArray(db.stockBatches)?db.stockBatches:[];

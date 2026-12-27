@@ -334,6 +334,6 @@ help=function(){
 };
 // ================= START =================
 db.invoices=db.invoices||[];migrateStaff();syncInvReminders();invSnapshot();
-render();
 showSplash(9000);
+render();
 if(isReady()&&hasSession())refreshFX(true);
