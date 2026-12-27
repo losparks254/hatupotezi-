@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hatupotezi-v3-12';
+const CACHE_NAME = 'hatupotezi-v3-13';
 const APP_ASSETS = [
   './',
   'index.html',
@@ -6,6 +6,7 @@ const APP_ASSETS = [
   'app.js',
   'features.js',
   'features2.js',
+  'workspace-backup.js',
   'supabase-config.js',
   'vendor/supabase.js',
   'supabase.js',

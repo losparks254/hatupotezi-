@@ -316,6 +316,10 @@
     getRemoteVersion(user);
     const pending = getPendingChange(user);
     const remote = await readWorkspace(user);
+    if (!remote && workspaceLoadError) throw workspaceLoadError;
+    const migratedRemote = remote ? migrateWorkspace(remote.data) : null;
+    const remoteNeedsMigration = Boolean(remote && remote.data.schemaVersion !== migratedRemote.schemaVersion);
+    if (remote) workspaceLoadError = null;
     const hasLocalPending = pending && db.account?.id === user.id;
     if (!pending) {
       pendingUserId = null;
@@ -334,7 +338,7 @@
         syncError = 'This workspace changed on another device. Load the latest online copy or explicitly replace it with this device.';
       }
     } else if (remote) {
-      db = Object.assign(emptyDB(), remote.data);
+      db = migratedRemote;
       setRemoteVersion(user, remote.updatedAt);
     } else if (db.account?.email?.toLowerCase() === user.email?.toLowerCase()) {
       db = Object.assign(emptyDB(), db);
@@ -357,7 +361,7 @@
     if (hasLocalPending && queuedData && !syncConflict) {
       clearTimeout(writeTimer);
       writeTimer = setTimeout(flushCloudSave, 500);
-    } else if (!hasLocalPending && !remote) {
+    } else if (!hasLocalPending && (!remote || remoteNeedsMigration)) {
       queueCloudSave();
     }
   }
@@ -432,7 +436,7 @@
   const localSave = save;
   save = function () {
     const saved = localSave();
-    queueCloudSave();
+    if (saved) queueCloudSave();
     return saved;
   };
 
@@ -499,7 +503,9 @@
         console.error('Signed in, but the online workspace could not be loaded.', loadError);
         loginErr(loadError.mfaCheck
           ? 'Could not verify account security. Apply the updated supabase-schema.sql, then try again.'
-          : 'You are signed in, but your workspace could not be loaded. Try again.');
+          : loadError.workspaceMigration
+            ? 'The saved data could not be upgraded safely. Restore a verified backup or use a compatible app version.'
+            : 'You are signed in, but your workspace could not be loaded. Try again.');
       }
       return;
     }
@@ -631,7 +637,9 @@
     })) return;
     try {
       const remote = await readWorkspace(cloudUser);
-      db = remote ? Object.assign(emptyDB(), remote.data) : emptyDB();
+      const migratedRemote = remote ? migrateWorkspace(remote.data) : emptyDB();
+      const remoteNeedsMigration = Boolean(remote && remote.data.schemaVersion !== migratedRemote.schemaVersion);
+      db = migratedRemote;
       db.account = accountFor(cloudUser, db.account);
       delete db.account.pwHash;
       delete db.account.salt;
@@ -646,6 +654,7 @@
       syncError = '';
       localSave();
       render();
+      if (remoteNeedsMigration) queueCloudSave();
       toast('Loaded the latest cloud workspace.');
     } catch (error) {
       toast('Could not load the latest cloud copy: ' + displayError(error));
@@ -727,8 +736,10 @@
     console.error('Could not connect to the Hatupotezi workspace.', error);
     const message = error?.mfaCheck
       ? 'Apply the updated supabase-schema.sql in the Supabase SQL Editor, then reload this page.'
-      : 'Check your internet connection and try again. If the problem continues, contact support.';
-    $('#root').innerHTML = `<main class="onboard"><section class="onboardbox"><div class="eyebrow">WORKSPACE CONNECTION</div><h1>Could not connect to your workspace.</h1><p>Your records were not replaced. ${message}</p><button class="primary" onclick="location.reload()">Try again</button></section></main>`;
+      : error?.workspaceMigration
+        ? 'This workspace could not be upgraded safely. No cloud data was changed. Open it with a compatible app version or restore a verified backup.'
+        : 'Check your internet connection and try again. If the problem continues, contact support.';
+    $('#root').innerHTML = `<main class="onboard"><section class="onboardbox"><div class="eyebrow">WORKSPACE CONNECTION</div><h1>Could not connect to your workspace.</h1><p>Your records were not replaced. ${message}</p>${error?.workspaceMigration?'<div class="actions"><button class="secondary" onclick="downloadHatupoteziRecovery()">Download saved data</button><label class="secondary filebtn">Restore a backup<input type="file" accept=".json,application/json" onchange="importJSON(this)" hidden></label></div>':''}<button class="primary" onclick="location.reload()">Try again</button></section></main>`;
   }
 
   async function bootCloud() {
@@ -766,7 +777,7 @@
           await openWorkspace(data.session.user);
           if (passwordRecoveryPending) showPasswordRecovery();
         } catch (loadError) {
-          if (loadError?.mfaCheck) throw loadError;
+          if (loadError?.mfaCheck || loadError?.workspaceMigration) throw loadError;
           if (db.account?.email?.toLowerCase() !== data.session.user.email?.toLowerCase()) throw loadError;
           cloudUser = data.session.user;
           const pending = getPendingChange(data.session.user);
@@ -822,6 +833,20 @@
     loadLatest: loadLatestCloudCopy,
     replaceCloud: replaceCloudWithLocal,
     manageMfa,
+    getAccountIdentity: async () => {
+      if (!client) return null;
+      const { data, error } = await client.auth.getUser();
+      if (error) throw error;
+      return data.user ? { id: data.user.id, email: data.user.email || '' } : null;
+    },
+    restoreLocalWorkspace: async () => {
+      if (!client) return false;
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      if (!data.session?.user) return false;
+      await openWorkspace(data.session.user);
+      return Boolean(cloudUser);
+    },
     settingsCard: () => `<section class="settings-card"><h3>Online storage & sync</h3><p>Your complete workspace syncs online when you are connected. A copy is kept on this device for offline use.</p><div class="statline"><span>Signed in</span><strong>${esc(cloudUser?.email || 'No')}</strong></div><div class="statline"><span>Last successful sync</span><strong>${lastSync ? esc(lastSync.toLocaleString()) : 'Not synced yet'}</strong></div>${syncError ? `<div class="notice danger-note">${esc(syncError)}</div>` : ''}<div class="actions"><button class="secondary" onclick="hatupoteziCloud.syncNow()">Sync now</button>${syncConflict ? `<button class="secondary" onclick="hatupoteziCloud.loadLatest()">Load latest online copy</button><button class="danger" onclick="hatupoteziCloud.replaceCloud()">Replace online copy with this device</button>` : ''}</div></section>`
   };
 

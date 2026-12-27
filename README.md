@@ -62,6 +62,21 @@ use configured cloud sync.
    Keep a secure backup of the authenticator; the app does not currently issue
    MFA recovery codes.
 
+## Backups and workspace upgrades
+
+In **Settings → Data & privacy**, choose **Download backup** to export a
+versioned JSON copy or **Choose file** to restore one. Restoring a backup
+downloads the current workspace first, validates the selected file, and
+upgrades older unversioned backups before saving. Password hashes and salts
+aren't included in normal backups. Keep downloaded files private because they
+contain business and customer records.
+
+Workspace schema changes should be added as explicit migrations in
+[`app.js`](./app.js), with a new schema version and tests for older data.
+Unknown newer versions are blocked rather than silently downgraded. Cloud
+workspaces are upgraded on load and the migrated data is synced back using the
+existing conflict check.
+
 Only the public publishable/anon key belongs in the browser. **Never** put a
 Supabase `service_role` key in this project. The SQL policies restrict each
 signed-in user to their own workspace. Keep regular backup downloads as an
@@ -83,8 +98,9 @@ off-device backup.
 
 With Node.js 18 or newer, run `node --test` from the repository root. The tests
 cover invoice totals, local workspace retention, offline app-shell behavior,
-M-Pesa matching suggestions, daily-close calculations, and expiry-aware stock
-batches in both app builds without requiring a package install.
+M-Pesa matching suggestions, daily-close calculations, versioned workspace
+upgrades, backup export/restore, and expiry-aware stock batches in both app
+builds without requiring a package install.
 
 ## Small-business pilot
 
