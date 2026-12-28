@@ -29,10 +29,12 @@ use configured cloud sync.
 1. Create a Supabase project and enable **Email** sign-in under
    **Authentication → Providers**. Keep email confirmation enabled.
 2. To offer Google sign-in, enable the **Google** provider in Supabase and add
-   its OAuth client ID and secret. In Google Cloud, allow the Supabase callback
-   URL shown in the provider settings (usually
-   `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`). Add your deployed
-   app URL to Supabase **Authentication → URL Configuration**.
+   its OAuth client ID and secret. In Google Cloud, add the Supabase callback
+   URL as an authorized redirect URI (for this repository's configured project:
+   `https://kzsqazbchtgcqreiwiiq.supabase.co/auth/v1/callback`). Add your
+   deployed app URL to Supabase **Authentication → URL Configuration**. A
+   Google `redirect_uri_mismatch` error means the callback URI in Google Cloud
+   does not exactly match the one shown in the Supabase Google provider settings.
 3. In the Supabase SQL Editor, run [`supabase-schema.sql`](./supabase-schema.sql).
    This creates the private workspace table, row-level security policies, and
    optional per-account MFA enforcement. Re-run this updated script on existing
@@ -61,6 +63,10 @@ use configured cloud sync.
    users can enable authenticator-app MFA in **Settings → Security & sessions**.
    Keep a secure backup of the authenticator; the app does not currently issue
    MFA recovery codes.
+
+Email sign-up can accept an address before its mailbox is verified. Hatupotezi
+cannot check whether a Gmail inbox exists in advance; the account is usable only
+after the user opens Supabase's confirmation link sent to that address.
 
 ## Backups and workspace upgrades
 

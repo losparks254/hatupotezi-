@@ -475,18 +475,19 @@
   }
 
   async function signInWithGoogle() {
+    function reportError(error) {
+      console.error('Google sign-in could not be started.', error);
+      toast('Could not continue with Google: ' + displayError(error));
+    }
+
     try {
       const { error } = await client.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo: window.location.origin + window.location.pathname }
       });
-      if (error) {
-        console.error('Google sign-in could not be started.', error);
-        toast('Could not continue with Google. Please try again.');
-      }
+      if (error) reportError(error);
     } catch (error) {
-      console.error('Google sign-in could not be started.', error);
-      toast('Could not continue with Google. Please try again.');
+      reportError(error);
     }
   }
 
@@ -709,6 +710,16 @@
 
   function onboardCloud() {
     originalOnboard();
+    if (!db.account) {
+      const form = $('#root .onboardbox form');
+      const password = form?.querySelector('input[name="password"]');
+      if (form && password && !form.querySelector('input[name="confirmPassword"]')) {
+        const confirmation = document.createElement('div');
+        confirmation.className = 'field full';
+        confirmation.innerHTML = '<label>Confirm password</label><input name="confirmPassword" type="password" autocomplete="new-password" required>';
+        form.querySelector('.formend')?.before(confirmation);
+      }
+    }
     const intro = $('#root .onboardbox > p');
     if (intro) {
       intro.textContent = db.account

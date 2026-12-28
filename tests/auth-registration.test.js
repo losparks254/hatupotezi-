@@ -13,6 +13,10 @@ if (start < 0 || end < 0) {
 }
 
 const registerSource = source.slice(start, end);
+const googleStart = source.indexOf('  async function signInWithGoogle() {');
+const googleEnd = source.indexOf('\n  async function signIn(e)', googleStart);
+const onboardingStart = source.indexOf('  function onboardCloud() {');
+const onboardingEnd = source.indexOf('\n  function showCloudError', onboardingStart);
 
 function createRegistrationHarness(response) {
   const calls = { signUp: 0, saved: 0, session: 0, rendered: 0, modal: null, toasts: [] };
@@ -40,6 +44,41 @@ function createRegistrationHarness(response) {
   };
   const register = new vm.Script(`${registerSource}\nregister;`).runInNewContext(context);
   return { calls, context, register };
+}
+
+function createOnboardingHarness() {
+  let confirmation = null;
+  let googleOption = null;
+  const passwordHint = {};
+  const form = {
+    after: element => { googleOption = element; },
+    querySelector: selector => {
+      if (selector === 'input[name="password"]') return { nextElementSibling: passwordHint };
+      if (selector === 'input[name="confirmPassword"]') return confirmation;
+      if (selector === '.formend') return { before: element => { confirmation = element; } };
+      return null;
+    }
+  };
+  const box = {
+    append() {},
+    querySelector: () => ({ onclick: null })
+  };
+  const context = {
+    db: { account: null },
+    originalOnboard() {},
+    document: { createElement: () => ({ querySelector: () => ({ onclick: null }) }) },
+    $: selector => {
+      if (selector === '#root .onboardbox form') return form;
+      if (selector === '#root input[name="password"]') return { nextElementSibling: passwordHint };
+      if (selector === '#root .onboardbox > p' || selector === '#root .onboardbox .notice.warn') return {};
+      if (selector === '#root .onboardbox') return box;
+      return null;
+    },
+    loginScreenCloud() {}
+  };
+  const onboardCloud = new vm.Script(`${source.slice(onboardingStart, onboardingEnd)}\nonboardCloud;`).runInNewContext(context);
+  onboardCloud();
+  return { confirmation, googleOption };
 }
 
 function submit(fields) {
@@ -78,4 +117,44 @@ test('does not open a workspace before email confirmation', async () => {
   assert.equal(calls.session, 0);
   assert.equal(calls.rendered, 0);
   assert.match(calls.modal[0], /Confirm your email/);
+});
+
+test('cloud signup screen includes password confirmation and Google sign-in', () => {
+  const { confirmation, googleOption } = createOnboardingHarness();
+
+  assert.match(confirmation.innerHTML, /name="confirmPassword"[^>]*required/);
+  assert.match(googleOption.innerHTML, /signInWithGoogle\(\)/);
+  assert.match(googleOption.innerHTML, /Continue with Google/);
+});
+
+test('Google sign-in uses the app URL as its OAuth redirect', async () => {
+  const calls = [];
+  const signInWithGoogle = new vm.Script(`${source.slice(googleStart, googleEnd)}\nsignInWithGoogle;`).runInNewContext({
+    client: { auth: { signInWithOAuth: async options => { calls.push(options); return { error: null }; } } },
+    window: { location: { origin: 'https://hatupotezi.example', pathname: '/index.html' } },
+    displayError: error => error?.message || String(error),
+    console: { error() {} },
+    toast() {}
+  });
+
+  await signInWithGoogle();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].provider, 'google');
+  assert.equal(calls[0].options.redirectTo, 'https://hatupotezi.example/index.html');
+});
+
+test('Google sign-in shows the Supabase error message', async () => {
+  const toasts = [];
+  const signInWithGoogle = new vm.Script(`${source.slice(googleStart, googleEnd)}\nsignInWithGoogle;`).runInNewContext({
+    client: { auth: { signInWithOAuth: async () => ({ error: new Error('Google provider is disabled') }) } },
+    window: { location: { origin: 'https://hatupotezi.example', pathname: '/' } },
+    displayError: error => error?.message || String(error),
+    console: { error() {} },
+    toast: message => toasts.push(message)
+  });
+
+  await signInWithGoogle();
+
+  assert.deepEqual(toasts, ['Could not continue with Google: Google provider is disabled']);
 });
