@@ -19,13 +19,17 @@ const onboardingStart = source.indexOf('  function onboardCloud() {');
 const onboardingEnd = source.indexOf('\n  function showCloudError', onboardingStart);
 
 function createRegistrationHarness(response) {
-  const calls = { signUp: 0, saved: 0, session: 0, rendered: 0, modal: null, toasts: [] };
+  const calls = { signUp: 0, signOut: 0, opened: 0, saved: 0, session: 0, rendered: 0, modal: null, toasts: [] };
   const context = {
     client: {
       auth: {
         signUp: async () => {
           calls.signUp++;
           return response;
+        },
+        signOut: async () => {
+          calls.signOut++;
+          return { error: null };
         }
       }
     },
@@ -36,6 +40,8 @@ function createRegistrationHarness(response) {
       }
     },
     save: () => { calls.saved++; },
+    emailConfirmed: user => Boolean(user.email_confirmed_at || user.confirmed_at),
+    openWorkspace: async () => { calls.opened++; },
     setSession: () => { calls.session++; },
     render: () => { calls.rendered++; },
     toast: message => calls.toasts.push(message),
@@ -117,6 +123,51 @@ test('does not open a workspace before email confirmation', async () => {
   assert.equal(calls.session, 0);
   assert.equal(calls.rendered, 0);
   assert.match(calls.modal[0], /Confirm your email/);
+});
+
+test('signs out an unconfirmed signup session instead of opening the workspace', async () => {
+  const { calls, register } = createRegistrationHarness({
+    data: {
+      user: { id: 'pending-user', email: 'amina@example.test' },
+      session: { access_token: 'unconfirmed-session' }
+    },
+    error: null
+  });
+
+  await register(submit({
+    name: 'Amina Shop',
+    email: 'amina@example.test',
+    password: 'correct-password-12',
+    confirmPassword: 'correct-password-12'
+  }));
+
+  assert.equal(calls.signOut, 1);
+  assert.equal(calls.opened, 0);
+  assert.match(calls.modal[0], /Confirm your email/);
+});
+
+test('opens the workspace for a confirmed signup session', async () => {
+  const { calls, register } = createRegistrationHarness({
+    data: {
+      user: {
+        id: 'confirmed-user',
+        email: 'amina@example.test',
+        email_confirmed_at: '2026-12-28T12:00:00.000Z'
+      },
+      session: { access_token: 'confirmed-session' }
+    },
+    error: null
+  });
+
+  await register(submit({
+    name: 'Amina Shop',
+    email: 'amina@example.test',
+    password: 'correct-password-12',
+    confirmPassword: 'correct-password-12'
+  }));
+
+  assert.equal(calls.signOut, 0);
+  assert.equal(calls.opened, 1);
 });
 
 test('cloud signup screen includes password confirmation and Google sign-in', () => {

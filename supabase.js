@@ -26,6 +26,10 @@
     return error?.message || String(error);
   }
 
+  function emailConfirmed(user) {
+    return Boolean(user.email_confirmed_at || user.confirmed_at);
+  }
+
   async function mfaRequired() {
     const { data, error } = await client.rpc('hatupotezi_mfa_required');
     if (error) {
@@ -460,8 +464,15 @@
       console.error('Hatupotezi account creation failed.', error);
       return toast('Could not create your account. Check your details and try again.');
     }
-    if (!data.session || !data.user) {
-      if (!data.user) return toast('Could not create your account. Check your details and try again.');
+    if (!data.user) return toast('Could not create your account. Check your details and try again.');
+    if (data.session && !emailConfirmed(data.user)) {
+      const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
+      if (signOutError) {
+        console.error('Could not clear the unconfirmed signup session.', signOutError);
+        return toast('Your email is not confirmed, and sign-out could not be completed. Reload and try again.');
+      }
+    }
+    if (!data.session || !emailConfirmed(data.user)) {
       return modal('Confirm your email', `<p>Open the confirmation link sent to <strong>${esc(email)}</strong>. You can use your account after confirming your email address.</p><button class="primary" onclick="closeModal()">Got it</button>`);
     }
     try {
