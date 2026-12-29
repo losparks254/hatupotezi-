@@ -54,14 +54,25 @@ function createRegistrationHarness(response) {
 
 function createOnboardingHarness() {
   let confirmation = null;
+  let confirmationPassword = null;
   let googleOption = null;
   const passwordHint = {};
+  const password = { type: 'password', nextElementSibling: passwordHint };
+  const showPassword = { checked: false, onchange: null };
   const form = {
     after: element => { googleOption = element; },
     querySelector: selector => {
-      if (selector === 'input[name="password"]') return { nextElementSibling: passwordHint };
-      if (selector === 'input[name="confirmPassword"]') return confirmation;
-      if (selector === '.formend') return { before: element => { confirmation = element; } };
+      if (selector === 'input[name="password"]') return password;
+      if (selector === 'input[name="confirmPassword"]') return confirmationPassword;
+      if (selector === 'input[type="checkbox"]') return showPassword;
+      if (selector === '.formend') {
+        return {
+          before: element => {
+            confirmation = element;
+            confirmationPassword = { id: 'confirm-signup-password', type: 'password' };
+          }
+        };
+      }
       return null;
     }
   };
@@ -72,10 +83,14 @@ function createOnboardingHarness() {
   const context = {
     db: { account: null },
     originalOnboard() {},
-    document: { createElement: () => ({ querySelector: () => ({ onclick: null }) }) },
+    document: {
+      createElement: () => ({
+        querySelector: () => ({ onclick: null })
+      })
+    },
     $: selector => {
       if (selector === '#root .onboardbox form') return form;
-      if (selector === '#root input[name="password"]') return { nextElementSibling: passwordHint };
+      if (selector === '#root input[name="password"]') return password;
       if (selector === '#root .onboardbox > p' || selector === '#root .onboardbox .notice.warn') return {};
       if (selector === '#root .onboardbox') return box;
       return null;
@@ -84,7 +99,7 @@ function createOnboardingHarness() {
   };
   const onboardCloud = new vm.Script(`${source.slice(onboardingStart, onboardingEnd)}\nonboardCloud;`).runInNewContext(context);
   onboardCloud();
-  return { confirmation, googleOption };
+  return { confirmation, confirmationPassword, googleOption, password, showPassword };
 }
 
 function submit(fields) {
@@ -176,6 +191,20 @@ test('cloud signup screen includes password confirmation and Google sign-in', ()
   assert.match(confirmation.innerHTML, /name="confirmPassword"[^>]*required/);
   assert.match(googleOption.innerHTML, /signInWithGoogle\(\)/);
   assert.match(googleOption.innerHTML, /Continue with Google/);
+});
+
+test('signup show-password toggle reveals and hides both password fields', () => {
+  const { confirmationPassword, password, showPassword } = createOnboardingHarness();
+
+  showPassword.checked = true;
+  showPassword.onchange();
+  assert.equal(password.type, 'text');
+  assert.equal(confirmationPassword.type, 'text');
+
+  showPassword.checked = false;
+  showPassword.onchange();
+  assert.equal(password.type, 'password');
+  assert.equal(confirmationPassword.type, 'password');
 });
 
 test('Google sign-in uses the app URL as its OAuth redirect', async () => {

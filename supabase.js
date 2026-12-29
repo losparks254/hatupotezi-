@@ -727,8 +727,17 @@
       if (form && password && !form.querySelector('input[name="confirmPassword"]')) {
         const confirmation = document.createElement('div');
         confirmation.className = 'field full';
-        confirmation.innerHTML = '<label>Confirm password</label><input name="confirmPassword" type="password" autocomplete="new-password" required>';
+        confirmation.innerHTML = '<label>Confirm password</label><input id="confirm-signup-password" name="confirmPassword" type="password" autocomplete="new-password" required>';
         form.querySelector('.formend')?.before(confirmation);
+      }
+      const showPassword = form?.querySelector('input[type="checkbox"]');
+      if (password && showPassword) {
+        showPassword.onchange = () => {
+          const type = showPassword.checked ? 'text' : 'password';
+          password.type = type;
+          const confirmationPassword = form.querySelector('input[name="confirmPassword"]');
+          if (confirmationPassword) confirmationPassword.type = type;
+        };
       }
     }
     const intro = $('#root .onboardbox > p');
