@@ -38,9 +38,19 @@ test('the what-if planner renders its assumptions and results entry points', () 
   assert.match(html, /<h1>What-if planner<\/h1>/);
   assert.match(html, /Your usual month/);
   assert.match(html, /id="simout"/);
+  assert.match(html, /No recent transaction history found/);
   context.calcSim();
+  assert.match(results.innerHTML, /class="panel simdecision ok"/);
   assert.match(results.innerHTML, /Before and after/);
   assert.match(results.innerHTML, /Profit over the next 12 months/);
+  assert.match(results.innerHTML, /Downside: sales 15% lower and costs 10% higher/);
+  assert.doesNotMatch(results.innerHTML, /class="panel simverdict/);
+
+  const positive = context.simAdvice({ R0: 100000, C0: 70000, P0: 30000, P1: 36000 });
+  assert.equal(positive.title, 'Worth testing on a small scale');
+  assert.match(positive.next, /short period/);
+  const loss = context.simAdvice({ R0: 100000, C0: 90000, P0: 10000, P1: -5000 });
+  assert.equal(loss.title, 'Pause and revise this idea');
 });
 
 test('stock suggestions cover each business category and cyber essentials', () => {
@@ -71,6 +81,110 @@ test('stock suggestions cover each business category and cyber essentials', () =
   }
   assert.ok(context.stockSuggestions('M-Pesa, cyber & mobile services').includes('Exercise books'));
   assert.ok(context.stockSuggestions('M-Pesa, cyber & mobile services').includes('Pens'));
+});
+
+test('category dashboards use selected-business and selected-location records', () => {
+  const start = features.indexOf('function categoryDashboard(');
+  const end = features.indexOf('\nfunction expiryLabel(', start);
+  assert.ok(start >= 0 && end > start);
+
+  const selectedBusiness = { id: 'business-1', category: 'Farm or agribusiness' };
+  const db = {
+    activeBusiness: selectedBusiness.id,
+    procurements: [
+      { businessId: selectedBusiness.id, locationId: 'shop-1', status: 'ordered' },
+      { businessId: selectedBusiness.id, locationId: 'shop-1', status: 'received' },
+      { businessId: selectedBusiness.id, locationId: 'shop-2', status: 'ordered' }
+    ],
+    productionOrders: [
+      { businessId: selectedBusiness.id, locationId: 'shop-1', status: 'In progress', cost: 275 },
+      { businessId: selectedBusiness.id, locationId: 'shop-1', status: 'Completed', cost: 50 },
+      { businessId: selectedBusiness.id, locationId: 'shop-1', status: 'Cancelled', cost: 0 },
+      { businessId: selectedBusiness.id, locationId: 'shop-2', status: 'In progress', cost: 500 }
+    ],
+    suppliers: [
+      { businessId: selectedBusiness.id, locationId: 'shop-1', balance: 80 },
+      { businessId: selectedBusiness.id, locationId: 'shop-2', balance: 1000 }
+    ],
+    staff: [{ businessId: selectedBusiness.id, locationId: 'shop-1' }],
+    customers: [{ businessId: selectedBusiness.id, locationId: 'shop-1' }],
+    reminders: [{ businessId: selectedBusiness.id, locationId: 'shop-1', date: '2026-06-20' }]
+  };
+  const transactions = [
+    { businessId: selectedBusiness.id, locationId: 'shop-1', date: '2026-06-12', kind: 'sale', amount: 420, paymentMethod: 'Cash' },
+    { businessId: selectedBusiness.id, locationId: 'shop-1', date: '2026-06-12', kind: 'sale', amount: 150, paymentMethod: 'M-Pesa' },
+    { businessId: selectedBusiness.id, locationId: 'shop-1', date: '2026-06-12', kind: 'sale', amount: 80, paymentMethod: 'Bank transfer' },
+    { businessId: selectedBusiness.id, locationId: 'shop-1', date: '2026-06-12', kind: 'expense', amount: 70 },
+    { businessId: selectedBusiness.id, locationId: 'shop-1', date: '2026-06-11', kind: 'sale', amount: 300 },
+    { businessId: 'business-2', locationId: 'shop-1', date: '2026-06-12', kind: 'sale', amount: 900 }
+  ];
+  const items = [
+    { businessId: selectedBusiness.id, locationId: 'shop-1', qty: 2, reorder: 3, cost: 10 },
+    { businessId: selectedBusiness.id, locationId: 'shop-1', qty: 5, reorder: 0, cost: 20 },
+    { businessId: selectedBusiness.id, locationId: 'shop-2', qty: 1, reorder: 5, cost: 100 }
+  ];
+  const rowsInScope = rows => rows.filter(row => row.businessId === selectedBusiness.id && row.locationId === 'shop-1');
+  const context = evaluate(
+    `${features.slice(start, end)}\nglobalThis.categoryDashboard = categoryDashboard; globalThis.renderCategoryOverview = overview;`,
+    {
+      business: () => selectedBusiness,
+      businessRows: pool => rowsInScope(db[pool] || []),
+      cash: value => `KES ${Number(value) || 0}`,
+      db,
+      esc: value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+      ic: name => name,
+      inventory: () => rowsInScope(items),
+      invCalc: invoice => ({ bal: invoice.balance }),
+      metric: (title, value, foot) => `<div class="metric"><span>${title}</span><strong>${value}</strong><small>${foot}</small></div>`,
+      overview: () => '<div class="hero"></div><div class="toolbar"><h2>How you are doing</h2></div>',
+      receivables: () => [{ balance: 125 }],
+      scope: 'shop-1',
+      stockExpiryRows: () => [{ id: 'tracked-expiry' }],
+      sum: (rows, getValue) => rows.reduce((total, row) => total + (Number(getValue(row)) || 0), 0),
+      today: () => '2026-06-12',
+      transactions: () => rowsInScope(transactions)
+    }
+  );
+  const farm = context.categoryDashboard(selectedBusiness);
+
+  assert.match(farm, /Farm work &amp; costs/);
+  assert.match(farm, /Work in progress<\/span><strong>1<\/strong>/);
+  assert.match(farm, /Recorded work costs<\/span><strong>KES 325<\/strong>/);
+  assert.match(farm, /KES 80/);
+
+  const freshShop = context.categoryDashboard({ ...selectedBusiness, category: 'Shop / kiosk / mama mboga' });
+  assert.match(freshShop, /Fresh shop &amp; daily trading/);
+  assert.match(freshShop, /Sales today<\/span><strong>KES 650<\/strong>/);
+  assert.match(freshShop, /Running low<\/span><strong>1<\/strong>/);
+  assert.match(freshShop, /Expiry watch<\/span><strong>1<\/strong>/);
+
+  const hotel = context.categoryDashboard({ ...selectedBusiness, category: 'Restaurant, hotel or food' });
+  assert.match(hotel, /Room occupancy and bookings are not tracked/);
+
+  const warehouse = context.categoryDashboard({ ...selectedBusiness, category: 'Warehouse' });
+  assert.match(warehouse, /Wholesale &amp; warehouse snapshot/);
+  assert.match(warehouse, /Open supplier orders<\/span><strong>1<\/strong>/);
+  assert.doesNotMatch(warehouse, /KES 1000/);
+
+  const categories = [
+    ['Supermarket or minimart', 'Shop floor snapshot'],
+    ['Wholesale & distribution', 'Wholesale &amp; warehouse snapshot'],
+    ['Farm or agribusiness', 'Farm work &amp; costs'],
+    ['Restaurant, hotel or food', 'Hospitality &amp; food snapshot'],
+    ['Manufacturing & production', 'Production floor snapshot'],
+    ['Professional services', 'Client work &amp; collections'],
+    ['Transport & logistics', 'Transport &amp; logistics snapshot'],
+    ['Building, hardware & property', 'Hardware &amp; property snapshot'],
+    ['Health, pharmacy & wellness', 'Health &amp; pharmacy stock watch'],
+    ['Salon, barber & beauty', 'Salon &amp; beauty snapshot'],
+    ['M-Pesa, cyber & mobile services', 'M-Pesa, cyber &amp; mobile snapshot'],
+    ['Education & training', 'Education &amp; training overview'],
+    ['Other business', 'Your business today']
+  ];
+  for (const [category, heading] of categories) {
+    assert.ok(context.categoryDashboard({ ...selectedBusiness, category }).includes(`<h3>${heading}</h3>`), category);
+  }
+  assert.match(context.renderCategoryOverview(), /category-dashboard[\s\S]*<div class="toolbar"><h2>How you are doing/);
 });
 
 test('adding stock shows business-specific dropdown suggestions and allows new names', () => {

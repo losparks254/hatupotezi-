@@ -11,6 +11,13 @@ These records stay in that browser's local workspace; the standalone file does
 not sync them to Supabase. Existing stock with no delivery date stays
 untracked until new deliveries are recorded.
 
+## Help and support
+
+Open **Help & guidance** in Hatupotezi for quick instructions and contact links.
+For support, email [losparks254@gmail.com](mailto:losparks254@gmail.com) or call
+**0795411081** / **+254 707 665466**. Never send your password or sign-in
+verification codes.
+
 ## Install Hatupotezi as an app
 
 The hosted `index.html` app is a Progressive Web App (PWA). Deploy it over

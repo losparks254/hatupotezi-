@@ -26,6 +26,35 @@ function extractFunctions(startMarker, endMarker) {
 test('standalone feature layer is valid JavaScript', () => {
   assert.ok(featureScript.includes('function dailyClose('));
   assert.ok(featureScript.includes('function stockExpiryRows('));
+  assert.ok(featureScript.includes('function categoryDashboard('));
+  assert.ok(featureScript.includes('overviewWithCategoryDashboard'));
+});
+
+test('standalone category dashboard uses recorded business-specific sales', () => {
+  const business = { id: 'business-1', category: 'M-Pesa, cyber & mobile services' };
+  const context = {
+    business: () => business,
+    businessRows: () => [],
+    cash: value => `KES ${Number(value) || 0}`,
+    db: {},
+    esc: value => String(value ?? '').replace(/&/g, '&amp;'),
+    ic: name => name,
+    inventory: () => [],
+    invCalc: () => ({ bal: 0 }),
+    metric: (title, value, foot) => `<div><span>${title}</span><strong>${value}</strong><small>${foot}</small></div>`,
+    receivables: () => [],
+    stockExpiryRows: () => [],
+    sum: (rows, getValue) => rows.reduce((total, row) => total + (Number(getValue(row)) || 0), 0),
+    today: () => '2026-06-12',
+    transactions: () => [{ date: '2026-06-12', kind: 'sale', amount: 1250, paymentMethod: 'M-Pesa' }]
+  };
+  new vm.Script(`${extractFunctions('function categoryDashboard(', '\nfunction expiryLabel(')}\nglobalThis.renderCategoryDashboard = categoryDashboard;`)
+    .runInNewContext(context);
+  const html = context.renderCategoryDashboard();
+
+  assert.match(html, /M-Pesa, cyber &amp; mobile snapshot/);
+  assert.match(html, /M-Pesa sales<\/span><strong>KES 1250<\/strong>/);
+  assert.match(html, /M-Pesa import/);
 });
 
 test('standalone suggests only a unique same-shop, same-day M-Pesa match', () => {
