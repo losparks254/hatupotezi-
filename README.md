@@ -126,8 +126,8 @@ the test.
 - In **Authentication → Rate Limits**, retain conservative limits. CAPTCHA
   requires adding its token flow to the app before enabling it in Supabase;
   enabling dashboard enforcement alone will block the current forms.
-- Set the minimum password length to at least 12 characters and enable leaked
-  password protection if available. This app enforces the same 12-character
+- Set the minimum password length to at least 8 characters and enable leaked
+  password protection if available. This app enforces the same 8-character
   minimum in its sign-up and password-reset flows.
 - Keep **Row Level Security** enabled on `hatupotezi_workspaces` and
   `hatupotezi_mfa_settings`. Run the updated `supabase-schema.sql` in the

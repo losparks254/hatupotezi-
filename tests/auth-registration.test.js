@@ -120,6 +120,43 @@ test('rejects mismatched passwords before contacting Supabase', async () => {
   assert.deepEqual(calls.toasts, ['The passwords do not match.']);
 });
 
+test('rejects passwords shorter than 8 characters before contacting Supabase', async () => {
+  const { calls, register } = createRegistrationHarness({ data: {}, error: null });
+
+  await register(submit({
+    name: 'Amina Shop',
+    email: 'amina@example.test',
+    password: '1234567',
+    confirmPassword: '1234567'
+  }));
+
+  assert.equal(calls.signUp, 0);
+  assert.deepEqual(calls.toasts, ['Password must be at least 8 characters.']);
+});
+
+test('accepts passwords with exactly 8 characters', async () => {
+  const { calls, register } = createRegistrationHarness({
+    data: {
+      user: {
+        id: 'confirmed-user',
+        email: 'amina@example.test',
+        email_confirmed_at: '2026-12-28T12:00:00.000Z'
+      },
+      session: { access_token: 'confirmed-session' }
+    },
+    error: null
+  });
+
+  await register(submit({
+    name: 'Amina Shop',
+    email: 'amina@example.test',
+    password: '12345678',
+    confirmPassword: '12345678'
+  }));
+
+  assert.equal(calls.signUp, 1);
+});
+
 test('does not open a workspace before email confirmation', async () => {
   const { calls, context, register } = createRegistrationHarness({
     data: { user: { id: 'pending-user', email: 'amina@example.test' }, session: null },

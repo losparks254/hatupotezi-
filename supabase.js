@@ -200,13 +200,13 @@
   }
 
   function showPasswordRecovery() {
-    modal('Choose a new password', `<form class="formgrid" onsubmit="submitSupabasePasswordReset(event)"><div class="field full"><label>New password</label><input name="password" id="new-password" type="password" autocomplete="new-password" minlength="12" required><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#new-password').type=this.checked?'text':'password'"> Show password</label></div><div class="field full"><label>Confirm new password</label><input name="confirmPassword" id="confirm-new-password" type="password" autocomplete="new-password" minlength="12" required><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#confirm-new-password').type=this.checked?'text':'password'"> Show password</label></div><div class="formend"><button class="primary">Update password</button></div></form>`);
+    modal('Choose a new password', `<form class="formgrid" onsubmit="submitSupabasePasswordReset(event)"><div class="field full"><label>New password</label><input name="password" id="new-password" type="password" autocomplete="new-password" minlength="8" required><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#new-password').type=this.checked?'text':'password'"> Show password</label></div><div class="field full"><label>Confirm new password</label><input name="confirmPassword" id="confirm-new-password" type="password" autocomplete="new-password" minlength="8" required><label class="field full" style="flex-direction:row;align-items:center;gap:10px;font-weight:600"><input type="checkbox" style="width:20px;min-height:20px" onchange="$('#confirm-new-password').type=this.checked?'text':'password'"> Show password</label></div><div class="formend"><button class="primary">Update password</button></div></form>`);
   }
 
   async function submitPasswordRecovery(e) {
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(e.target));
-    if (String(fields.password || '').length < 12) return toast('Password must be at least 12 characters.');
+    if (String(fields.password || '').length < 8) return toast('Password must be at least 8 characters.');
     if (fields.password !== fields.confirmPassword) return toast('The passwords do not match.');
     const { error } = await client.auth.updateUser({ password: fields.password });
     if (error) return toast('Could not update your password: ' + displayError(error));
@@ -452,7 +452,7 @@
     const password = String(fields.password || '');
     if (name.length < 2) return toast('Please enter your full name.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast('Please enter a valid email address.');
-    if (password.length < 12) return toast('Password must be at least 12 characters.');
+    if (password.length < 8) return toast('Password must be at least 8 characters.');
     if (password !== String(fields.confirmPassword || '')) return toast('The passwords do not match.');
 
     const { data, error } = await client.auth.signUp({
